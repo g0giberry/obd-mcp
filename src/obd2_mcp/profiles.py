@@ -24,6 +24,84 @@ DEFAULT_SCHEMA_PATH = DEFAULT_PROFILES_DIR / "schema.json"
 
 _MAX_EXTENDS_DEPTH = 3
 _SAFE_SLUG_RE = re.compile(r"[^a-z0-9._-]+")
+_WHITESPACE_RE = re.compile(r"\s+")
+_VIN_YEAR_2010_TO_2025: dict[str, int] = {
+    "A": 2010,
+    "B": 2011,
+    "C": 2012,
+    "D": 2013,
+    "E": 2014,
+    "F": 2015,
+    "G": 2016,
+    "H": 2017,
+    "J": 2018,
+    "K": 2019,
+    "L": 2020,
+    "M": 2021,
+    "N": 2022,
+    "P": 2023,
+    "R": 2024,
+    "S": 2025,
+}
+_VIN_YEAR_AMBIGUOUS_1996_2026: dict[str, tuple[int, int]] = {
+    "T": (1996, 2026),
+    "V": (1997, 2027),
+    "W": (1998, 2028),
+    "X": (1999, 2029),
+    "Y": (2000, 2030),
+}
+
+
+def decode_vin_model_year(vin: str | None) -> int | None:
+    """Decode model year from VIN position 10 (index 9) for the OBD-II era (1996-2030)."""
+    if not vin:
+        return None
+    v = vin.strip().upper()
+    if len(v) != 17:
+        return None
+    code = v[9]
+    if code in _VIN_YEAR_2010_TO_2025:
+        return _VIN_YEAR_2010_TO_2025[code]
+    if code in _VIN_YEAR_AMBIGUOUS_1996_2026:
+        early, late = _VIN_YEAR_AMBIGUOUS_1996_2026[code]
+        return late if v[6].isalpha() else early
+    if "1" <= code <= "9":
+        return 2000 + int(code)
+    return None
+
+
+def _year_in_profile(year: int | None, years_spec: Any) -> bool:
+    if year is None or not years_spec:
+        return False
+    if isinstance(years_spec, list):
+        return year in years_spec
+    if isinstance(years_spec, dict):
+        lo = years_spec.get("min")
+        hi = years_spec.get("max")
+        if isinstance(lo, int) and isinstance(hi, int):
+            return lo <= year <= hi
+    return False
+
+
+def _normalize_protocol(protocol: str | None) -> str:
+    if not protocol:
+        return ""
+    norm = _WHITESPACE_RE.sub(" ", protocol.strip()).upper()
+    if norm.startswith("AUTO,"):
+        norm = norm[5:].strip()
+    elif norm.startswith("AUTO "):
+        norm = norm[5:].strip()
+    if not norm or norm in {"AUTO", "UNKNOWN", "?"}:
+        return ""
+    return norm
+
+
+def _protocol_matches(norm_detected: str, allowed: list[str]) -> bool:
+    for candidate in allowed:
+        norm_cand = _normalize_protocol(candidate)
+        if norm_cand and (norm_detected == norm_cand or norm_cand in norm_detected):
+            return True
+    return False
 
 
 def _load_schema(schema_path: Path | None = None) -> dict[str, Any]:
@@ -360,43 +438,69 @@ class ProfileRegistry:
         vin: str | None = None,
         cal_id: str | None = None,
         ecu_name: str | None = None,
+        protocol: str | None = None,
     ) -> dict[str, Any] | None:
-        """Return the best matching profile using precedence: cal_id > vin_prefix/regex > ecu_name.
+        """Return the best matching profile with protocol filtering, year scoring, and confidence.
 
-        Traits are never matched directly. When a make pack and a vehicle profile
-        both match, the vehicle profile receives a +5 specificity bonus.
+        Traits are never matched directly. Scoring combines:
+        - cal_id exact match (+100)
+        - longest vin_prefixes match (+50 + len(prefix)) and/or vin_regex (+45)
+        - ecu_names exact match (+10)
+        - VIN position-10 model-year match against years (+15, only when identity score > 0)
+        - vehicle specificity bonus (+5, only when identity score > 0 and kind == "vehicle")
+        - match.protocols tiebreaker (+2, only when identity score > 0 and protocol matched)
         """
         vin_u = vin.strip().upper() if vin else ""
         cal_u = cal_id.strip().upper() if cal_id else ""
         ecu_u = ecu_name.strip().upper() if ecu_name else ""
+        norm_proto = _normalize_protocol(protocol)
+        vin_year = decode_vin_model_year(vin_u)
 
         best_score = 0
         best_id: str | None = None
-        for pid, prof in self._profiles.items():
+        best_confidence: str | None = None
+        best_details: dict[str, Any] | None = None
+
+        for pid, prof in sorted(self._profiles.items()):
             kind = _profile_kind(prof)
             if kind == "trait":
                 continue
             m = prof.get("match") or {}
+            allowed_protos = list(m.get("protocols") or [])
+            proto_matched = False
+            if norm_proto and allowed_protos:
+                if not _protocol_matches(norm_proto, allowed_protos):
+                    continue
+                proto_matched = True
+
             score = 0
+            cal_hit = False
+            vin_hit = False
+            matched_vin_prefix: str | None = None
+            ecu_hit = False
 
             if cal_u:
                 cal_ids = {c.strip().upper() for c in m.get("cal_ids", [])}
                 if cal_u in cal_ids:
                     score += 100
+                    cal_hit = True
 
             if vin_u:
                 best_prefix_len = 0
                 for prefix in m.get("vin_prefixes", []):
                     p_u = prefix.strip().upper()
-                    if p_u and vin_u.startswith(p_u):
-                        best_prefix_len = max(best_prefix_len, len(p_u))
+                    if p_u and vin_u.startswith(p_u) and len(p_u) > best_prefix_len:
+                        best_prefix_len = len(p_u)
+                        matched_vin_prefix = p_u
                 if best_prefix_len > 0:
                     score += 50 + best_prefix_len
+                    vin_hit = True
                 vin_rx = m.get("vin_regex")
                 if vin_rx:
                     try:
                         if re.search(vin_rx, vin_u):
                             score += 45
+                            vin_hit = True
                     except re.error:
                         log.warning("Invalid vin_regex in profile %s: %r", pid, vin_rx)
 
@@ -404,20 +508,54 @@ class ProfileRegistry:
                 ecu_names = {e.strip().upper() for e in m.get("ecu_names", [])}
                 if ecu_u in ecu_names:
                     score += 10
+                    ecu_hit = True
 
-            if score > 0 and kind == "vehicle":
+            if score == 0:
+                continue
+
+            year_hit = _year_in_profile(vin_year, prof.get("years"))
+            if year_hit:
+                score += 15
+            if kind == "vehicle":
                 score += 5
+            if proto_matched:
+                score += 2
+
+            if kind == "make":
+                confidence = "make_fallback"
+            elif cal_hit:
+                confidence = "exact_cal_id"
+            elif vin_hit and year_hit:
+                confidence = "exact_year_vin"
+            elif vin_hit:
+                confidence = "sibling_vin_prefix"
+            else:
+                confidence = "ecu_name"
 
             if score > best_score:
                 best_score = score
                 best_id = pid
+                best_confidence = confidence
+                best_details = {
+                    "score": score,
+                    "matched_cal_id": cal_hit,
+                    "matched_vin_prefix": matched_vin_prefix,
+                    "vin_model_year": vin_year,
+                    "year_in_profile": year_hit,
+                    "protocol_matched": proto_matched,
+                }
 
         if best_id is None:
             return None
-        return self.get_profile(best_id)
+        result = self.get_profile(best_id)
+        if result is None:
+            return None
+        result["_match_confidence"] = best_confidence
+        result["_match_details"] = best_details
+        return result
 
     def summarize_profile(self, prof: dict[str, Any]) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "id": prof["id"],
             "kind": _profile_kind(prof),
             "make": prof.get("make"),
@@ -429,7 +567,11 @@ class ProfileRegistry:
             "watch_presets": list((prof.get("watch_presets") or {}).keys()),
             "known_issues": prof.get("known_issues") or [],
             "inheritance_chain": list(prof.get("_inheritance_chain") or [prof["id"]]),
+            "match_confidence": prof.get("_match_confidence"),
         }
+        if prof.get("_match_details") is not None:
+            out["match_details"] = copy.deepcopy(prof["_match_details"])
+        return out
 
     def save_profile(
         self,

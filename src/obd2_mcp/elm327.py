@@ -203,6 +203,7 @@ class OBDClient:
         return self._profiles
 
     def _match_cached_profile(self) -> dict[str, Any] | None:
+        proto = self._adapter_info.get("protocol")
         cal_candidates = list(self._cached_cal_ids) or (
             [self._cached_cal_id] if self._cached_cal_id else []
         )
@@ -211,6 +212,7 @@ class OBDClient:
                 vin=self._cached_vin,
                 cal_id=None,
                 ecu_name=self._cached_ecu_name,
+                protocol=proto,
             )
         best_prof: dict[str, Any] | None = None
         best_rank = -1
@@ -219,14 +221,11 @@ class OBDClient:
                 vin=self._cached_vin,
                 cal_id=cid,
                 ecu_name=self._cached_ecu_name,
+                protocol=proto,
             )
             if prof is None:
                 continue
-            # Prefer exact cal_id + vehicle match over make pack match
-            match_cals = {c.strip().upper() for c in (prof.get("match") or {}).get("cal_ids", [])}
-            rank = (100 if cid.strip().upper() in match_cals else 0) + (
-                10 if (prof.get("kind") or "vehicle") == "vehicle" else 0
-            )
+            rank = int((prof.get("_match_details") or {}).get("score", 0))
             if rank > best_rank:
                 best_rank = rank
                 best_prof = prof
@@ -259,6 +258,7 @@ class OBDClient:
             "adapter": self._adapter_info,
             "vin": self._cached_vin,
             "matched_profile": prof["id"] if prof else None,
+            "match_confidence": prof.get("_match_confidence") if prof else None,
             "watch": self.watch_status(),
         }
 
@@ -1143,22 +1143,66 @@ class OBDClient:
         broadcast = (prof.get("quirks") or {}).get("broadcast_header")
         ecus = prof.get("ecus") or {}
         wanted = {p.strip().lower() for p in pid_ids} if pid_ids else None
+        specs = [
+            spec
+            for spec in (prof.get("enhanced_pids") or [])
+            if (wanted is None or str(spec.get("id", "")).lower() in wanted)
+            and (not ecu or str(spec.get("ecu", "")).lower() == ecu.strip().lower())
+        ]
+
+        live_cal_ids = {
+            c.strip().upper()
+            for c in ([*self._cached_cal_ids, self._cached_cal_id])
+            if c and c.strip()
+        }
+        needs_cal_lookup = (not live_cal_ids) and any(
+            str(s.get("status", "planned")) == "verified"
+            and bool([c for c in (s.get("verified_cal_ids") or []) if str(c).strip()])
+            for s in specs
+        )
+        if needs_cal_lookup:
+            try:
+                self.read_identity()
+            except TransportError:
+                pass
+            live_cal_ids = {
+                c.strip().upper()
+                for c in ([*self._cached_cal_ids, self._cached_cal_id])
+                if c and c.strip()
+            }
 
         readings: dict[str, Any] = {}
         errors: dict[str, Any] = {}
         skipped: list[dict[str, str]] = []
 
-        for spec in prof.get("enhanced_pids") or []:
+        for spec in specs:
             sid = str(spec.get("id", ""))
-            if wanted is not None and sid.lower() not in wanted:
-                continue
             ecu_key = str(spec.get("ecu", ""))
-            if ecu and ecu_key.lower() != ecu.strip().lower():
-                continue
-            status = str(spec.get("status", "planned"))
+            declared_status = str(spec.get("status", "planned"))
+            verified_cals = [
+                str(c).strip().upper()
+                for c in (spec.get("verified_cal_ids") or [])
+                if str(c).strip()
+            ]
+            if declared_status == "verified" and verified_cals:
+                cal_verified = bool(live_cal_ids & set(verified_cals))
+                effective_status = "verified" if cal_verified else "experimental"
+            else:
+                cal_verified = declared_status == "verified"
+                effective_status = declared_status
+
             cmd = str(spec.get("command") or "").strip()
-            if status not in allowed_statuses:
-                skipped.append({"id": sid, "reason": f"status={status!r}"})
+            if effective_status not in allowed_statuses:
+                if declared_status == "verified" and not cal_verified:
+                    skipped.append({
+                        "id": sid,
+                        "reason": (
+                            f"unverified_cal_id (verified on {verified_cals}; "
+                            f"connected {sorted(live_cal_ids)}); pass include_experimental=True to test"
+                        ),
+                    })
+                else:
+                    skipped.append({"id": sid, "reason": f"status={declared_status!r}"})
                 continue
             if not cmd or cmd.upper() == "TBD":
                 skipped.append({"id": sid, "reason": "command is TBD"})
@@ -1194,13 +1238,17 @@ class OBDClient:
                 rx_id, payload = next(iter(parsed.items()))
             decoded = decode_enhanced_pid_value(payload, spec)
             if decoded.get("ok"):
-                readings[sid] = {
+                entry: dict[str, Any] = {
                     "name": spec.get("name"),
                     "ecu": ecu_key,
                     "rx_header": rx_id,
-                    "status": status,
+                    "status": effective_status,
                     **decoded,
                 }
+                if declared_status != effective_status:
+                    entry["declared_status"] = declared_status
+                    entry["cal_id_verified"] = False
+                readings[sid] = entry
             else:
                 errors[sid] = {
                     "name": spec.get("name"),
@@ -1212,6 +1260,7 @@ class OBDClient:
 
         return {
             "profile_id": prof["id"],
+            "match_confidence": prof.get("_match_confidence"),
             "readings": readings,
             "errors": errors,
             "skipped": skipped,

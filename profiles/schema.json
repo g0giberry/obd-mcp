@@ -194,6 +194,11 @@
             "type": "object",
             "additionalProperties": { "type": "string" }
           },
+          "verified_cal_ids": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "description": "Optional calibration IDs on which this enhanced PID has been live-verified. Unseen Cal IDs downgrade effective status to experimental."
+          },
           "status": { "type": "string", "enum": ["verified", "experimental", "planned"] },
           "notes": { "type": "string" }
         }

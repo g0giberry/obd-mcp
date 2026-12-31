@@ -6,7 +6,7 @@
   "extends": "make-chrysler",
   "make": "Chrysler",
   "model": "200",
-  "years": [2011, 2012, 2013, 2014],
+  "years": [2012],
   "engine": "3.6L Pentastar V6 (ERB)",
   "platform": "JS (NGC4/GPEC2)",
   "notes": "Baseline captured live from 2012 Chrysler 200 (Cal ID 68068449AD) over Veepeak OBDCheck VP11.",

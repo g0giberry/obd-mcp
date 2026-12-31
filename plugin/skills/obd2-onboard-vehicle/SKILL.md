@@ -26,13 +26,13 @@ Call `obd_probe_vehicle_capabilities()`. This safely gathers:
 
 ## 4. Test Read-Only Candidate Enhanced PIDs (Optional)
 - If the Make Pack or dialect probe exposes candidate read-only enhanced PIDs, run `obd_read_enhanced_pids(include_experimental=True)`.
-- Only mark an `enhanced_pids` entry `"status": "verified"` when it returned a clean positive response **and** cross-checks plausibly against a live reading (e.g., coolant temp or battery voltage). Keep everything else `"experimental"` or `"planned"`.
+- Only mark an `enhanced_pids` entry `"status": "verified"` when it returned a clean positive response **and** cross-checks plausibly against a live reading (e.g., coolant temp or battery voltage), and record `verified_cal_ids` with the connected ECU's Cal ID(s) (especially for Cal-ID-sensitive raw RAM/SSM addresses). Keep everything else `"experimental"` or `"planned"`.
 - **Never** mark any `actuators` entry `"status": "verified"` via onboarding (`obd_save_vehicle_profile` rejects this in code).
 - **Never** run `obd_clear_dtcs` or send write commands during onboarding.
 
 ## 5. Save & Hot-Reload the Profile
 Build the `"kind": "vehicle"` JSON with:
-- Unique kebab-case `id` (`<make>-<model>-<year>-<engine>`).
+- Unique kebab-case `id` (`<make>-<model>-<year>-<engine>`), filename, and `years` reflecting the live donor car's exact model year rather than guessing unverified sibling years (sibling years sharing the same `vin_prefixes` will automatically match with `match_confidence: "sibling_vin_prefix"`).
 - Narrow `match` rules (`vin_prefixes` of 6–8 chars, exact `cal_ids`, `ecu_names` if available, `protocols`).
 - `ecus` with verified `tx_header`/`rx_header`, `protocol`, and `enhanced_dtc_cmd` only if the probe responded positively (otherwise document the `NO DATA`/NRC quirk in `notes`).
 - `quirks` (e.g. `o2_upstream`, `can_id_bits`, `mode09_ecu_name`, `notes`).
@@ -42,4 +42,4 @@ Build the `"kind": "vehicle"` JSON with:
 Call `obd_save_vehicle_profile(profile=..., scope="user")` by default so everyday plugin users save cleanly into `~/.config/obd2-mcp/profiles/` and hot-reload immediately. Pass `scope="repo"` **only** when the user explicitly wants to commit the profile into the `obd2-mcp` repository.
 
 ## 6. Verify End-to-End
-Call `obd_vehicle_summary(save_to_db=True)` and confirm `matched_profile.id` resolves to the newly saved profile and its `inheritance_chain` looks right. Summarize what was discovered, which quirks were recorded, and any active DTCs or Mode 06 findings.
+Call `obd_vehicle_summary(save_to_db=True)` and confirm `matched_profile.id` resolves to the newly saved profile, its `match_confidence` is as expected (e.g. `exact_cal_id` or `exact_year_vin`), and its `inheritance_chain` looks right. Summarize what was discovered, which quirks were recorded, and any active DTCs or Mode 06 findings.

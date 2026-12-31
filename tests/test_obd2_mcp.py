@@ -1181,3 +1181,142 @@ def test_pii_guard_detection_and_save_profile_scope(tmp_path):
 
     res_all = subprocess.run([sys.executable, str(cli), "--all"], cwd=str(repo_root), capture_output=True, text=True)
     assert res_all.returncode == 0
+
+
+def test_vin_model_year_and_protocol_matching(tmp_path):
+    from obd2_mcp.profiles import ProfileRegistry, decode_vin_model_year
+
+    assert decode_vin_model_year("JF1GE61609H000001") == 2009
+    assert decode_vin_model_year("JF1GE6160AH000001") == 2010
+    assert decode_vin_model_year("1C3CCBBG0CN000001") == 2012
+    assert decode_vin_model_year("1FTFW1E50TF000001") == 2026
+    assert decode_vin_model_year("1FTFW1050TF000001") == 1996
+    for bad in ("", "SHORT", "JF1GE61600H000001", "JF1GE6160IH000001", "JF1GE6160OH000001", "JF1GE6160QH000001"):
+        assert decode_vin_model_year(bad) is None
+
+    reg = ProfileRegistry()
+    # Exact Cal ID match
+    sub_cal = reg.match_vehicle(vin="JF1GE61609H000001", cal_id="EZ1GB00H")
+    assert sub_cal is not None
+    assert sub_cal["id"] == "subaru-impreza-2009-2.5i-ej253"
+    assert sub_cal["_match_confidence"] == "exact_cal_id"
+
+    # Exact donor-year VIN match
+    sub_2009 = reg.match_vehicle(vin="JF1GE61609H000001")
+    assert sub_2009 is not None
+    assert sub_2009["id"] == "subaru-impreza-2009-2.5i-ej253"
+    assert sub_2009["_match_confidence"] == "exact_year_vin"
+    # Watch presets pruned from child are still inherited from make-subaru
+    assert {"evap_leak_check", "af_cat_health", "idle_stall_baseline"} <= set(sub_2009["watch_presets"].keys())
+
+    # Sibling year matches with lower confidence
+    sub_2010 = reg.match_vehicle(vin="JF1GE6160AH000001")
+    assert sub_2010 is not None
+    assert sub_2010["id"] == "subaru-impreza-2009-2.5i-ej253"
+    assert sub_2010["_match_confidence"] == "sibling_vin_prefix"
+
+    # Adding a 2010 donor profile makes each year pick its own exact_year_vin profile
+    user_dir = tmp_path / "user_profiles"
+    user_dir.mkdir()
+    reg_split = ProfileRegistry(user_profiles_dir=user_dir)
+    reg_split.save_profile(
+        {
+            "id": "subaru-impreza-2010-2.5i-ej253",
+            "schema_version": "1.0",
+            "kind": "vehicle",
+            "extends": "make-subaru",
+            "make": "Subaru",
+            "model": "Impreza 2.5i",
+            "years": [2010],
+            "match": {"vin_prefixes": ["JF1GE6", "JF1GH6"], "protocols": ["ISO 15765-4 (CAN 11/500)"]},
+        },
+        scope="user",
+    )
+    m_2010 = reg_split.match_vehicle(vin="JF1GE6160AH000001", protocol="AUTO, ISO 15765-4 (CAN 11/500)")
+    m_2009 = reg_split.match_vehicle(vin="JF1GE61609H000001", protocol="AUTO, ISO 15765-4 (CAN 11/500)")
+    assert m_2010 is not None and m_2010["id"] == "subaru-impreza-2010-2.5i-ej253"
+    assert m_2010["_match_confidence"] == "exact_year_vin"
+    assert m_2009 is not None and m_2009["id"] == "subaru-impreza-2009-2.5i-ej253"
+    assert m_2009["_match_confidence"] == "exact_year_vin"
+
+    # Unseen Subaru falls back to make-subaru
+    unseen_sub = reg.match_vehicle(vin="JF2SH63609G000001")
+    assert unseen_sub is not None
+    assert unseen_sub["id"] == "make-subaru"
+    assert unseen_sub["_match_confidence"] == "make_fallback"
+
+    # Protocol filtering excludes CAN-only profiles on J1850 VPW
+    assert reg.match_vehicle(vin="1C3CCBBG04N000001", protocol="AUTO, SAE J1850 VPW") is None
+    chrysler_can = reg.match_vehicle(vin="1C3CCBBG04N000001", protocol="AUTO, ISO 15765-4 (CAN 11/500)")
+    assert chrysler_can is not None
+    assert chrysler_can["id"] == "chrysler-200-2012-3.6l-pentastar"
+    assert chrysler_can["_match_details"]["protocol_matched"] is True
+
+
+def test_enhanced_pid_verified_cal_id_gating_and_summary_confidence(tmp_path, monkeypatch):
+    monkeypatch.setenv("OBD2_PROFILES_DIR", str(tmp_path))
+    client = OBDClient()
+    client.connect(transport="mock")
+
+    summary = client.vehicle_summary()
+    assert summary["matched_profile"]["match_confidence"] == "exact_cal_id"
+
+    # Matching verified_cal_ids reads without include_experimental, even with lazy Cal-ID lookup
+    base_prof = {
+        "id": "mock-cal-gated-match",
+        "schema_version": "1.0",
+        "kind": "vehicle",
+        "extends": "make-chrysler",
+        "make": "Chrysler",
+        "model": "Test200",
+        "years": [2012],
+        "match": {"cal_ids": ["68068449AD"]},
+        "ecus": {"pcm": {"tx_header": "7E0", "rx_header": "7E8", "protocol": "uds_can"}},
+        "enhanced_pids": [
+            {
+                "id": "m22_coolant",
+                "name": "Mode 22 Coolant",
+                "ecu": "pcm",
+                "command": "22 F4 05",
+                "response_prefix": "62 F4 05",
+                "byte_offset": 3,
+                "byte_length": 1,
+                "scale": 1,
+                "offset": -40,
+                "unit": "C",
+                "verified_cal_ids": ["68068449AD"],
+                "status": "verified",
+            }
+        ],
+    }
+    client.save_profile(base_prof, scope="user")
+    # Clear cached Cal IDs to verify lazy read_identity()
+    client._cached_cal_id = None
+    client._cached_cal_ids = []
+    res_ok = client.read_enhanced_pids(profile_id="mock-cal-gated-match")
+    assert res_ok["readings"]["m22_coolant"]["value"] == 71.0
+    assert res_ok["readings"]["m22_coolant"]["status"] == "verified"
+
+    # Mismatched verified_cal_ids downgrades to experimental
+    mismatch_prof = {
+        **base_prof,
+        "id": "mock-cal-gated-mismatch",
+        "enhanced_pids": [{**base_prof["enhanced_pids"][0], "verified_cal_ids": ["OTHERCAL99"]}],
+    }
+    client.save_profile(mismatch_prof, scope="user")
+    res_skip = client.read_enhanced_pids(profile_id="mock-cal-gated-mismatch")
+    assert res_skip["readings"] == {}
+    assert any(
+        s["id"] == "m22_coolant" and "unverified_cal_id" in s["reason"]
+        for s in res_skip["skipped"]
+    )
+    res_exp = client.read_enhanced_pids(
+        profile_id="mock-cal-gated-mismatch",
+        include_experimental=True,
+    )
+    assert res_exp["readings"]["m22_coolant"]["value"] == 71.0
+    assert res_exp["readings"]["m22_coolant"]["status"] == "experimental"
+    assert res_exp["readings"]["m22_coolant"]["declared_status"] == "verified"
+    assert res_exp["readings"]["m22_coolant"]["cal_id_verified"] is False
+
+    client.disconnect()

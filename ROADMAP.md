@@ -25,6 +25,7 @@
 - [x] Second real profile: `2009 Subaru Impreza 2.5i EJ253` (`profiles/subaru/2009-subaru-impreza-2.5i.json`) with verified SSM-over-CAN PIDs
 - [x] CLI importer (`obd2-import-obdb`) to convert community OBDb v3 signalsets into validated `profiles/*.json`
 - [x] Starter Make Packs for Chrysler, Subaru, Ford, GM, Toyota, and Honda (including reusable `trait-can-29bit`)
+- [x] Donor-year profile matching hardening: VIN position-10 model-year decoding, `match.protocols` filtering, `match_confidence` reporting (`exact_cal_id` / `exact_year_vin` / `sibling_vin_prefix` / `ecu_name` / `make_fallback`), and `enhanced_pids.verified_cal_ids` Cal-ID gating
 
 ## v0.3 — Guarded Bidirectional Diagnostics (Next)
 *Spec:* [`docs/specs/bidirectional-safety-spec.md`](docs/specs/bidirectional-safety-spec.md) · [`docs/specs/bidirectional-diagnostics-spec.md`](docs/specs/bidirectional-diagnostics-spec.md)
