@@ -1,4 +1,4 @@
-"""Local SQLite storage for vehicle diagnostic snapshots and telemetry traces."""
+"""Local SQLite storage for vehicle diagnostic snapshots, telemetry traces, and actuator audits."""
 
 from __future__ import annotations
 
@@ -57,6 +57,30 @@ class DiagnosticStore:
 
                 CREATE INDEX IF NOT EXISTS idx_trace_samples_session
                     ON trace_samples(session_id);
+
+                CREATE TABLE IF NOT EXISTS actuator_audit (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at REAL NOT NULL,
+                    vin TEXT,
+                    cal_id TEXT,
+                    ecu TEXT,
+                    profile_id TEXT,
+                    actuator_id TEXT NOT NULL,
+                    kind TEXT,
+                    mode TEXT NOT NULL,
+                    requested_params_json TEXT NOT NULL,
+                    applied_params_json TEXT NOT NULL,
+                    pre_flight_json TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    abort_reason TEXT,
+                    release_status_json TEXT,
+                    telemetry_delta_json TEXT,
+                    trace_session_id INTEGER,
+                    FOREIGN KEY(trace_session_id) REFERENCES sessions(id) ON DELETE SET NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_actuator_audit_lookup
+                    ON actuator_audit(profile_id, actuator_id, cal_id, created_at);
                 """
             )
 
@@ -189,3 +213,188 @@ class DiagnosticStore:
                     {"t": t, "values": vals} for t, vals in grouped.items()
                 ]
             return result
+
+    def save_actuator_audit(
+        self,
+        *,
+        actuator_id: str,
+        outcome: str,
+        mode: str = "execute",
+        kind: str | None = "io_control",
+        ecu: str | None = None,
+        vin: str | None = None,
+        cal_id: str | None = None,
+        profile_id: str | None = None,
+        requested_params: dict[str, Any] | None = None,
+        applied_params: dict[str, Any] | None = None,
+        pre_flight: dict[str, Any] | None = None,
+        abort_reason: str | None = None,
+        release_status: dict[str, Any] | None = None,
+        telemetry_delta: dict[str, Any] | None = None,
+        trace_session_id: int | None = None,
+    ) -> int:
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO actuator_audit (
+                    created_at, vin, cal_id, ecu, profile_id, actuator_id,
+                    kind, mode, requested_params_json, applied_params_json,
+                    pre_flight_json, outcome, abort_reason, release_status_json,
+                    telemetry_delta_json, trace_session_id
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    time.time(),
+                    vin,
+                    cal_id,
+                    ecu,
+                    profile_id,
+                    str(actuator_id),
+                    kind,
+                    str(mode),
+                    json.dumps(requested_params or {}),
+                    json.dumps(applied_params or {}),
+                    json.dumps(pre_flight or {}),
+                    str(outcome),
+                    abort_reason,
+                    json.dumps(release_status) if release_status is not None else None,
+                    json.dumps(telemetry_delta) if telemetry_delta is not None else None,
+                    trace_session_id,
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def _row_to_audit(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "created_at": row["created_at"],
+            "vin": row["vin"],
+            "cal_id": row["cal_id"],
+            "ecu": row["ecu"],
+            "profile_id": row["profile_id"],
+            "actuator_id": row["actuator_id"],
+            "kind": row["kind"],
+            "mode": row["mode"],
+            "requested_params": json.loads(row["requested_params_json"]),
+            "applied_params": json.loads(row["applied_params_json"]),
+            "pre_flight": json.loads(row["pre_flight_json"]),
+            "outcome": row["outcome"],
+            "abort_reason": row["abort_reason"],
+            "release_status": (
+                json.loads(row["release_status_json"])
+                if row["release_status_json"] is not None
+                else None
+            ),
+            "telemetry_delta": (
+                json.loads(row["telemetry_delta_json"])
+                if row["telemetry_delta_json"] is not None
+                else None
+            ),
+            "trace_session_id": row["trace_session_id"],
+        }
+
+    def get_actuator_audit(self, audit_id: int) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM actuator_audit WHERE id = ?",
+                (int(audit_id),),
+            ).fetchone()
+            if row is None:
+                return None
+            return self._row_to_audit(row)
+
+    def list_actuator_audits(
+        self,
+        limit: int = 20,
+        actuator_id: str | None = None,
+        outcome: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clamped = max(1, min(200, int(limit)))
+        clauses: list[str] = []
+        params: list[Any] = []
+        if actuator_id:
+            clauses.append("actuator_id = ?")
+            params.append(str(actuator_id))
+        if outcome:
+            clauses.append("outcome = ?")
+            params.append(str(outcome))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(clamped)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM actuator_audit {where} ORDER BY id DESC LIMIT ?",
+                params,
+            ).fetchall()
+        return [self._row_to_audit(row) for row in rows]
+
+    def has_recent_dry_run(
+        self,
+        profile_id: str,
+        actuator_id: str,
+        cal_id: str | None = None,
+        max_age_s: float = 1800.0,
+    ) -> bool:
+        cutoff = time.time() - max(1.0, float(max_age_s))
+        with self._connect() as conn:
+            if cal_id:
+                row = conn.execute(
+                    """
+                    SELECT 1 FROM actuator_audit
+                    WHERE profile_id = ?
+                      AND actuator_id = ?
+                      AND UPPER(COALESCE(cal_id, '')) = UPPER(?)
+                      AND mode = 'dry_run'
+                      AND outcome = 'dry_run'
+                      AND created_at >= ?
+                    LIMIT 1
+                    """,
+                    (str(profile_id), str(actuator_id), str(cal_id), cutoff),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    SELECT 1 FROM actuator_audit
+                    WHERE profile_id = ?
+                      AND actuator_id = ?
+                      AND mode = 'dry_run'
+                      AND outcome = 'dry_run'
+                      AND created_at >= ?
+                    LIMIT 1
+                    """,
+                    (str(profile_id), str(actuator_id), cutoff),
+                ).fetchone()
+        return row is not None
+
+    def count_recent_actuator_ok(
+        self,
+        actuator_id: str,
+        window_s: float,
+        vin: str | None = None,
+    ) -> int:
+        cutoff = time.time() - max(1.0, float(window_s))
+        with self._connect() as conn:
+            if vin:
+                row = conn.execute(
+                    """
+                    SELECT COUNT(*) AS cnt FROM actuator_audit
+                    WHERE actuator_id = ?
+                      AND vin = ?
+                      AND mode IN ('execute', 'verify_3')
+                      AND outcome = 'ok'
+                      AND created_at >= ?
+                    """,
+                    (str(actuator_id), str(vin), cutoff),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    SELECT COUNT(*) AS cnt FROM actuator_audit
+                    WHERE actuator_id = ?
+                      AND mode IN ('execute', 'verify_3')
+                      AND outcome = 'ok'
+                      AND created_at >= ?
+                    """,
+                    (str(actuator_id), cutoff),
+                ).fetchone()
+        return int(row["cnt"]) if row else 0

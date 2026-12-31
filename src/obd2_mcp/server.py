@@ -8,6 +8,7 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 
+from .bidirectional import BidirectionalEngine
 from .elm327 import OBDClient
 from .pii_guard import is_vin_masking_enabled, redact_vin_payload
 from .storage import DiagnosticStore
@@ -28,6 +29,7 @@ logging.basicConfig(
 mcp = MCPServer("obd2-diagnostics")
 _client = OBDClient()
 _store = DiagnosticStore()
+_bidirectional = BidirectionalEngine(_client, _store)
 
 
 def _extract_vin(summary: dict[str, Any]) -> str | None:
@@ -314,6 +316,341 @@ def obd_clear_dtcs(confirm: bool = False) -> dict[str, Any]:
         )
 
     return _finalize(_client.clear_dtcs(confirm=confirm, pre_clear_backup=_save_backup))
+
+
+# ---- v0.3 Guarded Bidirectional Diagnostics (ActuatorGuard) ----
+
+@mcp.tool()
+def obd_list_actuator_audits(
+    limit: int = 20,
+    actuator_id: str | None = None,
+    outcome: str | None = None,
+) -> dict[str, Any]:
+    """List SQLite audit log entries for bidirectional probes, dry runs, and active tests."""
+    return _finalize({
+        "db_path": str(_store.path),
+        "audits": _store.list_actuator_audits(limit=limit, actuator_id=actuator_id, outcome=outcome),
+    })
+
+
+@mcp.tool()
+def obd_get_actuator_audit(audit_id: int) -> dict[str, Any]:
+    """Retrieve a single SQLite actuator_audit record / Stage 3 verification receipt by ID."""
+    audit = _store.get_actuator_audit(audit_id=audit_id)
+    if audit is None:
+        return {"found": False, "audit_id": audit_id}
+    return _finalize({"found": True, "audit": audit})
+
+
+@mcp.tool()
+def obd_probe_bidirectional_readiness(
+    ecu: str | None = None,
+    profile_id: str | None = None,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Stage 1B strictly KOEO non-actuating UDS 2F <DID> 00 readiness probe (requires confirm=True, skips KWP2000/SSM, never promotes)."""
+    return _finalize(_bidirectional.probe_bidirectional_readiness(ecu=ecu, profile_id=profile_id, confirm=confirm))
+
+
+@mcp.tool()
+def obd_verify_actuator_candidate(
+    actuator_id: str,
+    value: float | None = None,
+    duration_s: float = 2.0,
+    dry_run: bool = True,
+    confirm: bool = False,
+    profile_id: str | None = None,
+) -> dict[str, Any]:
+    """Stage 3 supervised verification of a 'planned' actuator (<=3s, requires dry_run=True first, never modifies profiles)."""
+    return _finalize(_bidirectional.verify_actuator_candidate(
+        actuator_id=actuator_id,
+        value=value,
+        duration_s=duration_s,
+        dry_run=dry_run,
+        confirm=confirm,
+        profile_id=profile_id,
+    ))
+
+
+# Tier 1 — Core Powertrain & Emissions
+@mcp.tool()
+def obd_test_evap_purge(
+    duty_pct: float = 30.0,
+    duration_s: float = 8.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded EVAP purge solenoid duty-cycle test (verified actuator only, running_idle)."""
+    return _finalize(_bidirectional.test_evap_purge(duty_pct=duty_pct, duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_evap_vent(
+    sealed: bool = True,
+    duration_s: float = 15.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded EVAP canister vent solenoid test (verified actuator only)."""
+    return _finalize(_bidirectional.test_evap_vent(sealed=sealed, duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_evap_seal(
+    target_vacuum_kpa: float = -1.8,
+    hold_s: float = 15.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded closed-loop EVAP seal & leak-decay test (fails closed without EVAP_VAPOR_PRESSURE)."""
+    return _finalize(_bidirectional.test_evap_seal(target_vacuum_kpa=target_vacuum_kpa, hold_s=hold_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_cooling_fan(
+    speed: str = "low",
+    duration_s: float = 8.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded cooling fan relay/motor test ('low' or 'high', stationary only)."""
+    return _finalize(_bidirectional.test_cooling_fan(speed=speed, duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_idle_rpm(
+    target_rpm: float = 1200.0,
+    duration_s: float = 10.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded target idle RPM step test (running_idle, capped 600-2000 rpm)."""
+    return _finalize(_bidirectional.test_idle_rpm(target_rpm=target_rpm, duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_throttle_sweep(
+    duration_s: float = 6.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded KOEO electronic throttle body sweep (strictly RPM == 0)."""
+    return _finalize(_bidirectional.test_throttle_sweep(duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_injector_cut(
+    cylinder: int,
+    duration_s: float = 3.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded single-cylinder fuel injector cut test (running_warm_idle; never cuts spark)."""
+    return _finalize(_bidirectional.test_injector_cut(cylinder=cylinder, duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_cylinder_balance(
+    cylinders: list[int] | None = None,
+    cut_duration_s: float = 2.5,
+    recovery_s: float = 5.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded sequential cylinder power-balance sweep (fuel injector cut only, never spark)."""
+    return _finalize(_bidirectional.test_cylinder_balance(
+        cylinders=cylinders,
+        cut_duration_s=cut_duration_s,
+        recovery_s=recovery_s,
+        confirm=confirm,
+        dry_run=dry_run,
+    ))
+
+
+@mcp.tool()
+def obd_test_fuel_pump(
+    duration_s: float = 4.0,
+    decay_watch_s: float = 20.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded KOEO fuel pump prime & pressure bleed-down test (strictly RPM == 0)."""
+    return _finalize(_bidirectional.test_fuel_pump(
+        duration_s=duration_s,
+        decay_watch_s=decay_watch_s,
+        confirm=confirm,
+        dry_run=dry_run,
+    ))
+
+
+# Tier 2 — Expanded Engine, A/F, Valvetrain & Charging Health
+@mcp.tool()
+def obd_test_lambda_step(
+    delta_pct: float = 8.0,
+    duration_s: float = 4.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded fuel/lambda step test for O2 vs catalyst response diagnosis (running_warm_idle)."""
+    return _finalize(_bidirectional.test_lambda_step(delta_pct=delta_pct, duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_o2_heater(
+    sensor: str = "B1S1",
+    duration_s: float = 5.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded KOEO O2 sensor heater circuit test (strictly RPM == 0)."""
+    return _finalize(_bidirectional.test_o2_heater(sensor=sensor, duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_egr(
+    duty_pct: float = 30.0,
+    duration_s: float = 5.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded EGR valve step test (running_warm_idle)."""
+    return _finalize(_bidirectional.test_egr(duty_pct=duty_pct, duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_secondary_air(
+    duration_s: float = 8.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded secondary air injection pump/valve test (running_warm_idle)."""
+    return _finalize(_bidirectional.test_secondary_air(duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_vvt_solenoid(
+    bank: int = 1,
+    duty_pct: float = 30.0,
+    duration_s: float = 3.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded VVT oil control solenoid test (running_warm_idle)."""
+    return _finalize(_bidirectional.test_vvt_solenoid(bank=bank, duty_pct=duty_pct, duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_intake_actuator(
+    actuator_id: str,
+    duration_s: float = 5.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded KOEO intake/IMRC/TGV/wastegate actuator test (strictly RPM == 0)."""
+    return _finalize(_bidirectional.test_intake_actuator(actuator_id=actuator_id, duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_alternator_control(
+    target_voltage_v: float = 14.4,
+    duration_s: float = 8.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded smart alternator voltage setpoint test (clamped 12.8-14.6V, hard abort >15.2V)."""
+    return _finalize(_bidirectional.test_alternator_control(target_voltage_v=target_voltage_v, duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_ac_clutch(
+    duration_s: float = 6.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded A/C compressor clutch relay test (running_idle)."""
+    return _finalize(_bidirectional.test_ac_clutch(duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_thermal_actuator(
+    actuator_id: str,
+    duration_s: float = 8.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded thermal actuator test (grille shutters, aux coolant pump, map thermostat)."""
+    return _finalize(_bidirectional.test_thermal_actuator(actuator_id=actuator_id, duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_injector_pulse(
+    cylinder: int,
+    pulse_ms: float = 50.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded KOEO fuel injector pulse test (requires FUEL_RAIL_PRESSURE, hard hydro-lock lockout)."""
+    return _finalize(_bidirectional.test_injector_pulse(cylinder=cylinder, pulse_ms=pulse_ms, confirm=confirm, dry_run=dry_run))
+
+
+# Tier 3 — KOEO Transmission Electrical, Low-Risk BCM & OEM Service 31 Routines
+@mcp.tool()
+def obd_test_trans_solenoid(
+    solenoid_id: str,
+    duration_s: float = 2.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded KOEO transmission solenoid electrical click/current check (strictly RPM == 0)."""
+    return _finalize(_bidirectional.test_trans_solenoid(solenoid_id=solenoid_id, duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_test_bcm_actuator(
+    actuator_id: str,
+    duration_s: float = 5.0,
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded low-risk BCM comfort/indicator output test (allowlisted bcm_* only)."""
+    return _finalize(_bidirectional.test_bcm_actuator(actuator_id=actuator_id, duration_s=duration_s, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_routine_relative_compression(
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded Service 31 relative compression routine (KOEO, user cranking)."""
+    return _finalize(_bidirectional.routine_relative_compression(confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_routine_self_test(
+    mode: str = "koeo",
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded Service 31 OEM on-demand self-test routine ('koeo' or 'koer')."""
+    return _finalize(_bidirectional.routine_self_test(mode=mode, confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_routine_throttle_relearn(
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded Service 31 ETB throttle relearn routine (KOEO)."""
+    return _finalize(_bidirectional.routine_throttle_relearn(confirm=confirm, dry_run=dry_run))
+
+
+@mcp.tool()
+def obd_routine_reset_adaptives(
+    confirm: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Guarded Service 31 learned adaptive/KAM reset routine (KOEO)."""
+    return _finalize(_bidirectional.routine_reset_adaptives(confirm=confirm, dry_run=dry_run))
 
 
 def main() -> None:

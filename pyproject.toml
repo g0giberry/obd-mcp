@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "obd2-mcp"
-version = "0.2.0"
+version = "0.3.0"
 description = "OBD-II vehicle diagnostics MCP server with native macOS IOBluetooth RFCOMM support and declarative vehicle profiles"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -26,6 +26,8 @@ dev = [
 [project.scripts]
 obd2-mcp = "obd2_mcp.server:main"
 obd2-import-obdb = "obd2_mcp.obdb_importer:main"
+obd2-bidirectional = "obd2_mcp.bidirectional_cli:main"
+obd2-promote-actuator = "obd2_mcp.promote_actuator:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/obd2_mcp"]

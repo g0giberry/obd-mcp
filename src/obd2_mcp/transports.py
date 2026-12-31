@@ -747,6 +747,7 @@ class TCPTransport(BaseTransport):
 
     def __init__(self, target: str = "192.168.0.10:35000") -> None:
         self.target = target
+        self.host, self.port = self._parse_host_port()
         self._sock: socket.socket | None = None
         self._lock = threading.Lock()
 
@@ -755,10 +756,17 @@ class TCPTransport(BaseTransport):
         for prefix in ("socket://", "tcp://"):
             if tgt.lower().startswith(prefix):
                 tgt = tgt[len(prefix) :]
+        if tgt.startswith("["):
+            end_idx = tgt.find("]")
+            if end_idx != -1:
+                host = tgt[1:end_idx].strip()
+                rest = tgt[end_idx + 1 :].strip()
+                port = int(rest[1:].strip()) if rest.startswith(":") and rest[1:].strip().isdigit() else 35000
+                return host, port
         if ":" in tgt:
             host, port_str = tgt.rsplit(":", 1)
-            return host.strip(), int(port_str.strip())
-        return tgt, 35000
+            return host.strip().strip("[]"), int(port_str.strip())
+        return tgt.strip("[]"), 35000
 
     def connect(self) -> dict[str, Any]:
         with self._lock:
@@ -838,6 +846,16 @@ class MockTransport(BaseTransport):
         self._distance_since_clear = 23262
         self._rpm_override: float | None = None
         self._speed_override: int | None = None
+        self._coolant_override: float | None = None
+        self._voltage_override: float | None = None
+        self._evap_vp_override: float | None = None
+        self._fuel_rail_pressure_override: float | None = None
+        self._nrc_map: dict[str, int] = {}
+        self._fail_on_command: dict[str, Exception] = {}
+        self._active_session: str | None = None
+        self._active_io_cmd: str | None = None
+        self._routine_polls: int = 0
+        self._routine_polls_until_done: int = 2
         self._tx_header = "7DF"
         self._can_priority = "18"
         self._rx_filter: str | None = None
@@ -850,6 +868,34 @@ class MockTransport(BaseTransport):
     def set_speed_override(self, kmh: int | None) -> None:
         """Override simulated vehicle speed in km/h (negative value simulates NO DATA)."""
         self._speed_override = kmh
+
+    def set_coolant_override(self, temp_c: float | None) -> None:
+        """Override simulated coolant temperature in C."""
+        self._coolant_override = temp_c
+
+    def set_voltage_override(self, voltage_v: float | None) -> None:
+        """Override simulated module voltage in V."""
+        self._voltage_override = voltage_v
+
+    def set_evap_vp_override(self, pa: float | None) -> None:
+        """Override simulated EVAP vapor pressure in Pa (None restores default)."""
+        self._evap_vp_override = pa
+
+    def set_fuel_rail_pressure_override(self, kpa: float | None) -> None:
+        """Override simulated fuel rail gauge pressure (PID 0x23) in kPa."""
+        self._fuel_rail_pressure_override = kpa
+
+    def set_nrc_map(self, nrc_map: dict[str, int]) -> None:
+        """Map compact uppercase hex commands to NRC bytes (e.g. {'2F010200': 0x31})."""
+        self._nrc_map = {k.strip().upper().replace(" ", ""): int(v) for k, v in nrc_map.items()}
+
+    def set_fail_on_command(self, cmd: str, exc: Exception) -> None:
+        """Raise an exception when the given compact command is sent (for cleanup tests)."""
+        self._fail_on_command[cmd.strip().upper().replace(" ", "")] = exc
+
+    def set_routine_polls_until_done(self, polls: int) -> None:
+        """Configure how many 31 03 status polls occur before reporting completed (0x01)."""
+        self._routine_polls_until_done = max(1, int(polls))
 
     def connect(self) -> dict[str, Any]:
         self._connected = True
@@ -892,10 +938,21 @@ class MockTransport(BaseTransport):
         is_stn = self.target == "stn"
         is_clone_v21 = self.target == "clone_v21"
 
+        if cmd in self._fail_on_command:
+            exc = self._fail_on_command.pop(cmd)
+            raise exc
+
+        if cmd in self._nrc_map:
+            nrc = self._nrc_map[cmd]
+            svc = int(cmd[:2], 16)
+            return self._frame_single("7E8", [0x7F, svc, nrc])
+
         if cmd == "ATZ":
             self._tx_header = "7DF"
             self._can_priority = "18"
             self._rx_filter = None
+            self._active_session = None
+            self._active_io_cmd = None
             if is_stn:
                 return ["ELM327 v1.4b"]
             if is_clone_v21:
@@ -927,9 +984,53 @@ class MockTransport(BaseTransport):
             self._rx_filter = cmd[5:] or None
             return ["OK"]
         if cmd == "ATRV":
+            if self._voltage_override is not None:
+                return [f"{self._voltage_override:.1f}V"]
             return ["14.2V"]
         if cmd == "ATDP":
             return ["AUTO, ISO 15765-4 (CAN 11/500)"]
+
+        # Bidirectional session control, TesterPresent, IO Control (2F/30), Routine Control (31)
+        if cmd in ("1092", "1003", "1081", "1001"):
+            sub = int(cmd[2:], 16)
+            if sub in (0x81, 0x01):
+                self._active_session = None
+                self._active_io_cmd = None
+            else:
+                self._active_session = cmd
+            return self._frame_single("7E8", [0x50, sub])
+        if cmd in ("3E", "3E00"):
+            return self._frame_single("7E8", [0x7E, 0x00] if cmd == "3E00" else [0x7E])
+        if cmd.startswith("2F") and len(cmd) >= 8:
+            did_hi = int(cmd[2:4], 16)
+            did_lo = int(cmd[4:6], 16)
+            ctrl = int(cmd[6:8], 16)
+            if ctrl == 0x00:
+                self._active_io_cmd = None
+            else:
+                self._active_io_cmd = cmd
+            return self._frame_single("7E8", [0x6F, did_hi, did_lo, ctrl])
+        if cmd.startswith("30") and len(cmd) >= 6:
+            lid = int(cmd[2:4], 16)
+            ctrl = int(cmd[4:6], 16)
+            if ctrl in (0x00, 0x01):
+                self._active_io_cmd = None
+            else:
+                self._active_io_cmd = cmd
+            return self._frame_single("7E8", [0x70, lid, ctrl])
+        if cmd.startswith("31") and len(cmd) >= 8:
+            sub = int(cmd[2:4], 16)
+            rid_hi = int(cmd[4:6], 16)
+            rid_lo = int(cmd[6:8], 16)
+            if sub == 0x01:
+                self._routine_polls = 0
+                return self._frame_single("7E8", [0x71, 0x01, rid_hi, rid_lo, 0x00])
+            if sub == 0x03:
+                self._routine_polls += 1
+                done = 0x01 if self._routine_polls >= self._routine_polls_until_done else 0x00
+                return self._frame_single("7E8", [0x71, 0x03, rid_hi, rid_lo, done])
+            if sub == 0x02:
+                return self._frame_single("7E8", [0x71, 0x02, rid_hi, rid_lo, 0x00])
 
         # Enhanced diagnostics (KWP2000 Service 18, UDS Service 19/22)
         if cmd == "1800FF00":
@@ -1015,10 +1116,36 @@ class MockTransport(BaseTransport):
             if self._speed_override is not None
             else 0
         )
+        coolant_byte = (
+            max(0, min(255, int(round(self._coolant_override + 40))))
+            if self._coolant_override is not None
+            else 111
+        )
+        if self._voltage_override is not None:
+            v_mv = max(0, min(65535, int(round(self._voltage_override * 1000))))
+            volt_bytes = [(v_mv >> 8) & 0xFF, v_mv & 0xFF]
+        else:
+            volt_bytes = [0x39, 0x1F]
+        if self._evap_vp_override is not None:
+            evap_raw = max(-32768, min(32767, int(round(self._evap_vp_override * 4.0))))
+            evap_bytes = list(evap_raw.to_bytes(2, "big", signed=True))
+        elif self._active_io_cmd is not None:
+            evap_raw = int(round(-1500.0 * 4.0))
+            evap_bytes = list(evap_raw.to_bytes(2, "big", signed=True))
+        else:
+            evap_bytes = [0xFF, 0xF0]
+        if self._fuel_rail_pressure_override is not None:
+            frp_raw = max(0, min(65535, int(round(self._fuel_rail_pressure_override / 10.0))))
+            frp_bytes = [(frp_raw >> 8) & 0xFF, frp_raw & 0xFF]
+        else:
+            frp_bytes = [0x00, 0x26]  # 380 kPa
+        frp_rel_raw = int(round(300.0 / 0.079))
+        frp_rel_bytes = [(frp_rel_raw >> 8) & 0xFF, frp_rel_raw & 0xFF]
+
         m01: dict[str, list[int]] = {
             "0103": [0x02, 0x02],
             "0104": [79],
-            "0105": [111],
+            "0105": [coolant_byte],
             "0106": [124],
             "0107": [135],
             "0108": [126],
@@ -1029,6 +1156,7 @@ class MockTransport(BaseTransport):
             "010E": [149],
             "010F": [54],
             "0111": [31],
+            "0112": [0x04],
             "0113": [0x33],
             "0114": [b1s1_v, 127],
             "0115": [b1s2_v, 0xFF],
@@ -1037,15 +1165,17 @@ class MockTransport(BaseTransport):
             "011C": [0x03],
             "011F": [0x01, 0xD2],
             "0121": [0x00, 0xC1],
+            "0122": frp_rel_bytes,
+            "0123": frp_bytes,
             "012E": [72],
             "012F": [91],
             "0130": [255],
             "0131": [(self._distance_since_clear >> 8) & 0xFF, self._distance_since_clear & 0xFF],
-            "0132": [0xFF, 0xF0],
+            "0132": evap_bytes,
             "0133": [98],
             "013C": [0x15, 0x18],
             "013D": [0x15, 0x18],
-            "0142": [0x39, 0x1F],
+            "0142": volt_bytes,
             "0143": [58],
             "0144": [0x80, 0x00],
             "0145": [6],

@@ -282,6 +282,7 @@ class OBDClient:
         self._cached_vin: str | None = None
         self._cached_cal_id: str | None = None
         self._cached_cal_ids: list[str] = []
+        self._cached_cal_ids_by_rx: dict[str, str] = {}
         self._cached_ecu_name: str | None = None
         self._matched_profile: dict[str, Any] | None = None
         self._initialized = False
@@ -305,6 +306,18 @@ class OBDClient:
     @property
     def cached_vin(self) -> str | None:
         return self._cached_vin
+
+    @property
+    def cached_cal_ids(self) -> list[str]:
+        return list(self._cached_cal_ids)
+
+    @property
+    def cached_cal_ids_by_rx(self) -> dict[str, str]:
+        return dict(self._cached_cal_ids_by_rx)
+
+    @property
+    def cached_cal_ids_by_ecu(self) -> dict[str, str]:
+        return dict(self._cached_cal_ids_by_rx)
 
     @property
     def is_connected(self) -> bool:
@@ -428,6 +441,7 @@ class OBDClient:
             self._cached_vin = None
             self._cached_cal_id = None
             self._cached_cal_ids = []
+            self._cached_cal_ids_by_rx = {}
             self._cached_ecu_name = None
             self._matched_profile = None
 
@@ -545,6 +559,7 @@ class OBDClient:
                     if key == "vin" and not self._cached_vin:
                         self._cached_vin = val
                     elif key == "cal_id":
+                        self._cached_cal_ids_by_rx[ecu.strip().upper()] = val
                         if val not in self._cached_cal_ids:
                             self._cached_cal_ids.append(val)
                         if not self._cached_cal_id:
@@ -1584,6 +1599,80 @@ class OBDClient:
                 "auto_freeze_on_stall": False,
             }
 
+        # Stage 1A: strictly read-only bidirectional eligibility summary
+        readiness = self.read_monitor_status()
+        readiness_summary: dict[str, dict[str, str]] = {
+            ecu_id: dict(info.get("monitors") or {})
+            for ecu_id, info in readiness.items()
+        }
+        profile_acts = list((prof.get("actuators") or [])) if prof else []
+        verified_acts = [a["id"] for a in profile_acts if a.get("status") == "verified"]
+        planned_acts = [a["id"] for a in profile_acts if a.get("status") != "verified"]
+
+        def _elig(required_any_groups: list[tuple[int, ...]]) -> dict[str, Any]:
+            avail: list[str] = []
+            missing: list[str] = []
+            for group in required_any_groups:
+                matched = [PID_SPECS[p].name for p in group if p in supported and p in PID_SPECS]
+                if matched:
+                    avail.append(matched[0])
+                else:
+                    missing.append("/".join(PID_SPECS[p].name for p in group if p in PID_SPECS))
+            return {
+                "eligible": len(missing) == 0,
+                "available_sensors": avail,
+                "missing_sensors": missing,
+            }
+
+        sensor_eligibility = {
+            "evap_purge": _elig([(0x0C,), (0x32,), (0x06,)]),
+            "evap_vent": _elig([(0x32,), (0x42,)]),
+            "evap_seal": _elig([(0x0C,), (0x32,), (0x2E,)]),
+            "cooling_fan": _elig([(0x05,), (0x42,)]),
+            "idle_rpm": _elig([(0x0C,), (0x45, 0x11), (0x0B, 0x10)]),
+            "throttle_sweep": _elig([(0x11,), (0x45,)]),
+            "injector_cut": _elig([(0x0C,), (0x05,), (0x14, 0x24, 0x34)]),
+            "cylinder_balance": _elig([(0x0C,), (0x05,), (0x14, 0x24, 0x34)]),
+            "fuel_pump": _elig([(0x42,)]),
+            "lambda_step": _elig([(0x0C,), (0x05,), (0x14, 0x24, 0x34), (0x15,)]),
+            "egr": _elig([(0x0C,), (0x05,), (0x2C, 0x2D), (0x0B, 0x10)]),
+            "secondary_air": _elig([(0x0C,), (0x12,), (0x14, 0x24, 0x34)]),
+            "alternator_control": _elig([(0x0C,), (0x42,), (0x04,)]),
+            "injector_pulse": _elig([(0x23, 0x22, 0x0A)]),
+        }
+
+        uds_probe_eligible = False
+        if prof:
+            prof_ecus = prof.get("ecus") or {}
+            for act in profile_acts:
+                if act.get("status") != "planned":
+                    continue
+                e_cfg = prof_ecus.get(str(act.get("ecu") or "")) or {}
+                tmpl = str(act.get("control_cmd_template") or "").strip().upper().replace(" ", "")
+                if (
+                    e_cfg.get("protocol") in ("uds_can", "uds_29bit")
+                    and e_cfg.get("extended_session_cmd")
+                    and e_cfg.get("default_session_cmd")
+                    and tmpl.startswith("2F")
+                ):
+                    uds_probe_eligible = True
+                    break
+
+        bidirectional_eligibility = {
+            "profile_actuators": {
+                "verified_count": len(verified_acts),
+                "planned_count": len(planned_acts),
+                "verified": verified_acts,
+                "planned": planned_acts,
+            },
+            "readiness_monitors": readiness_summary,
+            "has_fuel_rail_pressure": (0x23 in supported) or (0x22 in supported) or (0x0A in supported),
+            "has_secondary_air_status": 0x12 in supported,
+            "has_egr_pids": (0x2C in supported) or (0x2D in supported),
+            "uds_readiness_probe_eligible": uds_probe_eligible,
+            "sensor_eligibility": sensor_eligibility,
+        }
+
         return {
             "adapter": {
                 "transport": self.transport_name,
@@ -1608,6 +1697,7 @@ class OBDClient:
             "matched_profile": self._profiles.summarize_profile(prof) if prof else None,
             "dialect_probes": dialect_probes,
             "recommended_watch_presets": recommended,
+            "bidirectional_eligibility": bidirectional_eligibility,
         }
 
     def _check_stationary_locked(self) -> tuple[bool, str | None]:

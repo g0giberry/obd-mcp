@@ -261,6 +261,182 @@ def _merge_profiles(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, 
     return out
 
 
+EXCLUDED_ACTUATOR_SERVICES = (
+    "04",
+    "10",
+    "11",
+    "14",
+    "27",
+    "28",
+    "2E",
+    "34",
+    "36",
+    "37",
+    "3B",
+    "3D",
+    "85",
+    "B8",
+)
+EXCLUDED_ECU_TOKENS = frozenset({
+    "abs",
+    "esp",
+    "esc",
+    "ebcm",
+    "srs",
+    "airbag",
+    "airbags",
+    "rcm",
+    "orc",
+    "sdm",
+    "eps",
+    "pscm",
+    "ehps",
+    "brake",
+    "brakes",
+    "steer",
+    "steering",
+    "immo",
+    "immobilizer",
+    "skreem",
+    "pats",
+    "security",
+})
+EXCLUDED_ACTUATOR_KEYWORDS = (
+    "abs",
+    "srs",
+    "airbag",
+    "eps",
+    "brake",
+    "steering",
+    "immobilizer",
+    "immo",
+    "key_prog",
+    "dpf_regen",
+    "spark_cut",
+    "ignition_cut",
+    "ignition_advance",
+    "timing_advance",
+    "ecu_flash",
+    "reprogram",
+)
+
+
+def _compact_hex_cmd(cmd: str | None) -> str:
+    return (cmd or "").strip().upper().replace(" ", "")
+
+
+def validate_actuator_static(
+    actuator: dict[str, Any],
+    ecus: dict[str, Any] | None = None,
+) -> None:
+    """Statically validate an actuator entry against permanent safety exclusions.
+
+    Raises ValueError if the entry violates any exclusion rule in
+    docs/specs/bidirectional-safety-spec.md.
+    """
+    act_id = str(actuator.get("id") or "").strip()
+    act_name = str(actuator.get("name") or "").strip()
+    ecu_key = str(actuator.get("ecu") or "").strip().lower()
+    kind = str(actuator.get("kind") or "io_control").strip().lower()
+    engine_state = str(actuator.get("engine_state") or "").strip()
+
+    ecu_tokens = {tok for tok in re.split(r"[^a-z0-9]+", ecu_key) if tok}
+    bad_ecu = sorted(ecu_tokens & EXCLUDED_ECU_TOKENS)
+    if bad_ecu:
+        raise ValueError(
+            f"Actuator {act_id!r} targets excluded safety-critical ECU token(s) {bad_ecu}"
+        )
+
+    haystack = f"{act_id} {act_name}".lower()
+    haystack_tokens = {tok for tok in re.split(r"[^a-z0-9]+", haystack) if tok}
+    haystack_norm = re.sub(r"[^a-z0-9]+", "_", haystack).strip("_")
+    for kw in EXCLUDED_ACTUATOR_KEYWORDS:
+        if "_" in kw:
+            matched = kw in haystack_norm
+        else:
+            matched = kw in haystack_tokens
+        if matched:
+            raise ValueError(
+                f"Actuator {act_id!r} matches permanently excluded capability keyword {kw!r}"
+            )
+
+    max_dur = actuator.get("max_duration_s")
+    if max_dur is None or not (1.0 <= float(max_dur) <= 30.0):
+        raise ValueError(
+            f"Actuator {act_id!r} max_duration_s must be within [1, 30], got {max_dur!r}"
+        )
+
+    # Transmission solenoid / TCM checks must strictly be KOEO only (RPM == 0).
+    is_trans_solenoid = (
+        act_id.lower().startswith("trans_solenoid")
+        or ("solenoid" in haystack_tokens and (ecu_key == "tcm" or "trans" in haystack_tokens or "transmission" in haystack_tokens))
+    )
+    if is_trans_solenoid and engine_state != "koeo_only":
+        raise ValueError(
+            f"Transmission solenoid actuator {act_id!r} must have engine_state='koeo_only', got {engine_state!r}"
+        )
+
+    # Validate session_cmd (if present and not TBD)
+    session_cmd = str(actuator.get("session_cmd") or "").strip()
+    if session_cmd and session_cmd.upper() != "TBD":
+        sc = _compact_hex_cmd(session_cmd)
+        if sc.startswith(("AT", "ST")):
+            raise ValueError(f"Actuator {act_id!r} session_cmd must not be an AT/ST command: {session_cmd!r}")
+        if not sc.startswith("10"):
+            raise ValueError(f"Actuator {act_id!r} session_cmd must start with DiagnosticSessionControl '10': {session_cmd!r}")
+        if sc == "1002" or sc.startswith("1002"):
+            raise ValueError(f"Actuator {act_id!r} session_cmd forbids programming session '10 02'")
+
+    # Validate control / release / routine commands
+    cmd_fields = (
+        ("control_cmd_template", actuator.get("control_cmd_template")),
+        ("release_cmd", actuator.get("release_cmd")),
+        ("routine_status_cmd", actuator.get("routine_status_cmd")),
+        ("routine_stop_cmd", actuator.get("routine_stop_cmd")),
+    )
+    for field_name, raw_cmd in cmd_fields:
+        val = str(raw_cmd or "").strip()
+        if not val or val.upper() == "TBD":
+            continue
+        # Remove template placeholders before checking prefixes
+        cleaned = re.sub(r"\{[a-zA-Z0-9_]+\}", "00", val)
+        compact = _compact_hex_cmd(cleaned)
+        if compact.startswith(("AT", "ST")):
+            raise ValueError(
+                f"Actuator {act_id!r} {field_name} must not use adapter control commands: {val!r}"
+            )
+        for svc in EXCLUDED_ACTUATOR_SERVICES:
+            if compact.startswith(svc):
+                raise ValueError(
+                    f"Actuator {act_id!r} {field_name} references excluded service '{svc}': {val!r}"
+                )
+        if kind == "io_control" and field_name in ("control_cmd_template", "release_cmd"):
+            if not compact.startswith(("2F", "30")):
+                raise ValueError(
+                    f"Actuator {act_id!r} (io_control) {field_name} must start with '2F' or '30': {val!r}"
+                )
+        if kind == "routine_control":
+            if field_name == "control_cmd_template" and not compact.startswith("3101"):
+                raise ValueError(
+                    f"Actuator {act_id!r} (routine_control) {field_name} must start with '31 01': {val!r}"
+                )
+            if field_name == "routine_status_cmd" and not compact.startswith("3103"):
+                raise ValueError(
+                    f"Actuator {act_id!r} (routine_control) {field_name} must start with '31 03': {val!r}"
+                )
+            if field_name == "routine_stop_cmd" and not compact.startswith("3102"):
+                raise ValueError(
+                    f"Actuator {act_id!r} (routine_control) {field_name} must start with '31 02': {val!r}"
+                )
+
+    if ecus is not None and ecu_key and ecu_key not in {k.lower() for k in ecus}:
+        # Only raise if ecus dict is non-empty and actuator explicitly names an unknown ECU
+        if ecus:
+            raise ValueError(
+                f"Actuator {act_id!r} references unknown ECU {actuator.get('ecu')!r}"
+            )
+
+
 def _sanitize_filename(filename: str) -> str:
     raw = filename.strip()
     if not raw or "/" in raw or "\\" in raw or ".." in raw:
@@ -603,6 +779,7 @@ class ProfileRegistry:
                 raise ValueError(
                     "Cannot save unverified/live actuators with status='verified' via save_profile"
                 )
+            validate_actuator_static(actuator, ecus=profile.get("ecus") or None)
 
         if scope == "repo":
             findings = scan_text(

@@ -40,6 +40,13 @@ _OBD_STANDARDS = {
     13: "JOBD, EOBD, and OBD-II",
 }
 
+_SECONDARY_AIR_STATUS = {
+    1: "Upstream",
+    2: "Downstream of catalytic converter",
+    4: "From the outside atmosphere or off",
+    8: "Pump commanded on for diagnostics",
+}
+
 _FUEL_TYPES = {
     1: "Gasoline",
     2: "Methanol",
@@ -137,6 +144,7 @@ PID_SPECS: dict[int, PIDSpec] = {
     0x0F: PIDSpec(0x0F, "INTAKE_TEMP", "Intake air temperature", "C/F", _decode_temp),
     0x10: PIDSpec(0x10, "MAF", "Mass air flow rate", "g/s", lambda d: round(((d[0] << 8) | d[1]) / 100.0, 2)),
     0x11: PIDSpec(0x11, "THROTTLE_POS", "Throttle position", "%", _decode_pct),
+    0x12: PIDSpec(0x12, "SECONDARY_AIR_STATUS", "Commanded secondary air status", "enum", lambda d: _SECONDARY_AIR_STATUS.get(d[0], f"Unknown ({d[0]})")),
     0x13: PIDSpec(0x13, "O2_SENSORS_PRESENT", "Oxygen sensors present bitmask", "bitmask", lambda d: f"0x{d[0]:02X}"),
     0x14: PIDSpec(0x14, "O2_B1S1", "O2 Sensor Bank 1 Sensor 1 (upstream)", "V", _decode_o2, is_o2_voltage=True),
     0x15: PIDSpec(0x15, "O2_B1S2", "O2 Sensor Bank 1 Sensor 2 (downstream)", "V", _decode_o2, is_o2_voltage=True),
@@ -145,6 +153,8 @@ PID_SPECS: dict[int, PIDSpec] = {
     0x1C: PIDSpec(0x1C, "OBD_STANDARD", "OBD standards this vehicle conforms to", "enum", lambda d: _OBD_STANDARDS.get(d[0], f"Standard {d[0]}")),
     0x1F: PIDSpec(0x1F, "RUN_TIME", "Run time since engine start", "s", lambda d: (d[0] << 8) | d[1]),
     0x21: PIDSpec(0x21, "DISTANCE_W_MIL", "Distance traveled with MIL on", "km/mi", _decode_distance),
+    0x22: PIDSpec(0x22, "FUEL_RAIL_PRESSURE_VAC", "Fuel rail pressure (relative to manifold vacuum)", "kPa", lambda d: round(((d[0] << 8) | d[1]) * 0.079, 2)),
+    0x23: PIDSpec(0x23, "FUEL_RAIL_GAUGE_PRESSURE", "Fuel rail gauge pressure (diesel / gasoline direct injection)", "kPa", lambda d: float(((d[0] << 8) | d[1]) * 10)),
     0x24: PIDSpec(0x24, "AF_B1S1", "Wideband A/F Sensor Bank 1 Sensor 1 (lambda & voltage)", "lambda/V", _decode_wideband_v),
     0x28: PIDSpec(0x28, "AF_B2S1", "Wideband A/F Sensor Bank 2 Sensor 1 (lambda & voltage)", "lambda/V", _decode_wideband_v),
     0x2C: PIDSpec(0x2C, "COMMANDED_EGR", "Commanded EGR", "%", _decode_pct),
