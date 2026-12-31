@@ -13,6 +13,7 @@ from typing import Any
 import jsonschema
 
 from .pids import resolve_pid
+from .pii_guard import scan_text
 
 log = logging.getLogger(__name__)
 
@@ -459,6 +460,18 @@ class ProfileRegistry:
             if actuator.get("status") == "verified":
                 raise ValueError(
                     "Cannot save unverified/live actuators with status='verified' via save_profile"
+                )
+
+        if scope == "repo":
+            findings = scan_text(
+                json.dumps(profile, indent=2),
+                path=pid,
+                respect_allow_markers=False,
+            )
+            if findings:
+                details = "; ".join(f"[{f.kind}] {f.message}" for f in findings)
+                raise ValueError(
+                    f"Refusing to save profile {pid!r} to repo — possible personal identifiers detected: {details}"
                 )
 
         # Pre-validate inheritance resolution BEFORE writing to disk.

@@ -28,9 +28,10 @@ uv sync --extra dev
 uv sync --extra dev --extra ble
 ```
 
-### 3. Run tests
+### 3. Run tests & enable git privacy hooks
 ```bash
 uv run pytest -v
+./scripts/install-hooks.sh   # enables .githooks/pre-commit VIN/MAC guard
 ```
 
 ### 4. Install the Antigravity plugin
@@ -88,6 +89,7 @@ See [`docs/specs/vehicle-profiles-spec.md`](docs/specs/vehicle-profiles-spec.md)
 - [`docs/specs/bidirectional-safety-spec.md`](docs/specs/bidirectional-safety-spec.md) — `ActuatorGuard` safety spec and exclusions for bidirectional controls (v0.3)
 - [`docs/specs/adapters-and-buses-spec.md`](docs/specs/adapters-and-buses-spec.md) — BLE transport, dual-bus MS-CAN/SW-CAN, and Android companion sync (v0.4)
 - [`docs/specs/mcp-app-ui-spec.md`](docs/specs/mcp-app-ui-spec.md) — Interactive MCP App UI dashboard, correlations, and repair diffs (v0.5)
+- [`docs/specs/privacy-and-pii-guard-spec.md`](docs/specs/privacy-and-pii-guard-spec.md) — VIN & Bluetooth MAC privacy guard (pre-commit hook, pytest, CI, runtime)
 - [`AGENTS.md`](AGENTS.md) — Repository rules and agent guidelines (expanded via `@AGENTS.md` in `GEMINI.md`, `CLAUDE.md`, and `QWEN.md`)
 
 ## MCP Tools (21)

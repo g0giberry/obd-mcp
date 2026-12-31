@@ -15,7 +15,7 @@
 - [x] Shareable Antigravity plugin bundle (`plugin/` + `scripts/install-plugin.sh`)
 
 ## v0.2 — Enhanced Read-Only Diagnostics & Layered Profiles (Shipped)
-*Spec:* [`docs/specs/enhanced-diagnostics-spec.md`](docs/specs/enhanced-diagnostics-spec.md) · [`docs/specs/vehicle-profiles-spec.md`](docs/specs/vehicle-profiles-spec.md)
+*Spec:* [`docs/specs/enhanced-diagnostics-spec.md`](docs/specs/enhanced-diagnostics-spec.md) · [`docs/specs/vehicle-profiles-spec.md`](docs/specs/vehicle-profiles-spec.md) · [`docs/specs/privacy-and-pii-guard-spec.md`](docs/specs/privacy-and-pii-guard-spec.md)
 - [x] Layered Trait Pack (`profiles/traits/`) + Make Pack (`profiles/makes/`) + Model/Year Pack inheritance (`extends`, `traits`, `quirks`, cycle detection, specificity-scored matching)
 - [x] First-class `obd_read_enhanced_dtcs` using matched profile `ecus.*.enhanced_dtc_cmd` (Chrysler KWP2000 `18 00 FF 00`, UDS `19 02 FF`)
 - [x] Declarative Mode `21`/`22`/SSM-over-CAN read-only enhanced PID runner (`obd_read_enhanced_pids`) with byte-slice, bit-slice, endianness, and `enum_map` decoding

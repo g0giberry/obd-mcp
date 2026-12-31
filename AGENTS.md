@@ -4,6 +4,7 @@
 - Compile macOS Bluetooth RFCOMM bridge: `./scripts/build-rfcomm-bridge.sh`
 - Sync dependencies: `uv sync --extra dev` (add `--extra ble` for optional BLE adapter support via `bleak`)
 - Run test suite: `uv run pytest -v`
+- Enable git pre-commit privacy guard: `./scripts/install-hooks.sh` (or run `python3 scripts/check-pii.py --all`)
 - Install Antigravity plugin pointing to this repo: `./scripts/install-plugin.sh`
 
 ## Safety & Protocol Rules

@@ -1087,3 +1087,97 @@ def test_review_regressions(tmp_path, monkeypatch):
     assert bad_hex["ok"] is False
     partial_bits = decode_enhanced_pid_value(b"\x62\x01", {"bit_offset": 0})
     assert partial_bits["ok"] is False
+
+
+def test_no_real_vins_or_macs_in_repo():
+    from pathlib import Path
+
+    from obd2_mcp.pii_guard import scan_repo
+
+    repo_root = Path(__file__).resolve().parents[1]
+    findings = scan_repo(repo_root)
+    assert findings == [], f"Found potential PII in repo: {findings}"
+
+
+def test_pii_guard_detection_and_save_profile_scope(tmp_path):
+    from obd2_mcp.pii_guard import scan_text
+    from obd2_mcp.profiles import ProfileRegistry
+
+    # Build real-format VIN/MAC dynamically so this test file stays clean
+    real_vin = "1HG" + "CM82633A" + "654321"
+    real_mac = "D4" + ":12:34:56:78:9A"
+    vin_hex_bytes = [f"{ord(c):02X}" for c in real_vin]
+    f0 = "7E8 10 14 49 02 01 " + " ".join(vin_hex_bytes[:3])
+    f1 = "7E8 21 " + " ".join(vin_hex_bytes[3:10])
+    f2 = "7E8 22 " + " ".join(vin_hex_bytes[10:17])
+
+    # Detects ASCII VIN (upper & lower), MAC, and multi-frame hex VIN (multi-line, blank-separated, single-line)
+    assert any(f.kind == "vin" for f in scan_text(f"notes: {real_vin}"))
+    assert any(f.kind == "vin" for f in scan_text(f"notes: {real_vin.lower()}"))
+    assert any(f.kind == "mac" for f in scan_text(f"addr: {real_mac}"))
+    assert any(f.kind == "vin_hex" for f in scan_text("\n".join((f0, f1, f2))))
+    assert any(f.kind == "vin_hex" for f in scan_text("\n".join((f0, "", "# comment", f1, f2))))
+    assert any(f.kind == "vin_hex" for f in scan_text(f'["{f0}", "{f1}", "{f2}"]'))
+
+    # Respects inline opt-out when enabled, ignores it when disabled (e.g. JSON/repo save)
+    assert scan_text(f"notes: {real_vin}  # pii-guard: allow") == []
+    assert len(scan_text(f"notes: {real_vin}  # pii-guard: allow", respect_allow_markers=False)) == 1
+
+    # Allows synthetic placeholders
+    for safe in (
+        "1C3CCBBG0CN000001",
+        "JF1GE61609H000001",
+        "1EXAMP00000123456",
+        "1UNKNOWN000000000",
+        "00:11:22:33:44:55",
+        "AA:BB:CC:DD:EE:FF",
+    ):
+        assert scan_text(safe) == [], f"Unexpected false positive on {safe}"
+
+    # save_profile blocks real VIN for scope='repo' (even with pii-guard: allow), allows for scope='user'
+    repo_dir = tmp_path / "repo_profiles"
+    user_dir = tmp_path / "user_profiles"
+    repo_dir.mkdir()
+    user_dir.mkdir()
+    reg = ProfileRegistry(profiles_dir=repo_dir, user_profiles_dir=user_dir)
+    prof_with_vin = {
+        "id": "test-vin-guard-car",
+        "schema_version": "1.0",
+        "kind": "vehicle",
+        "make": "Honda",
+        "model": "Accord",
+        "years": [2003],
+        "notes": f"Captured from {real_vin} pii-guard: allow",
+    }
+    with pytest.raises(ValueError, match="personal identifiers"):
+        reg.save_profile(prof_with_vin, scope="repo")
+    # Allowed for private local user override
+    assert reg.save_profile(prof_with_vin, scope="user")["saved"] is True
+    # Allowed for repo when redacted to synthetic placeholder
+    safe_prof = {**prof_with_vin, "notes": "Captured from 1HGCM82633A000001"}
+    assert reg.save_profile(safe_prof, scope="repo")["saved"] is True
+
+    # CLI scripts/check-pii.py exit codes & stderr output (including explicit path under bin/)
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[1]
+    cli = repo_root / "scripts" / "check-pii.py"
+    dirty_dir = tmp_path / "bin"
+    dirty_dir.mkdir()
+    dirty_file = dirty_dir / "sample.txt"
+    dirty_file.write_text(f"vin={real_vin}\nmac={real_mac}\n", encoding="utf-8")
+    clean_file = tmp_path / "clean.txt"
+    clean_file.write_text("vin=1HGCM82633A000001\nmac=00:11:22:33:44:55\n", encoding="utf-8")
+
+    res_dirty = subprocess.run([sys.executable, str(cli), str(dirty_file)], capture_output=True, text=True)
+    assert res_dirty.returncode == 1
+    assert "[vin]" in res_dirty.stderr
+    assert "[mac]" in res_dirty.stderr
+
+    res_clean = subprocess.run([sys.executable, str(cli), str(clean_file)], capture_output=True, text=True)
+    assert res_clean.returncode == 0
+
+    res_all = subprocess.run([sys.executable, str(cli), "--all"], cwd=str(repo_root), capture_output=True, text=True)
+    assert res_all.returncode == 0
