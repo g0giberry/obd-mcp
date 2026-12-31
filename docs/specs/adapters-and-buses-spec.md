@@ -51,3 +51,4 @@ Supported transports: `macos_rfcomm`, `ble`, `serial`, `tcp`, and `mock`.
   - Refuses `ms_can` / `sw_can` on non-STN adapters with a clear `TransportError` instead of sending unsupported STN commands.
   - On STN adapters, sends `STP 53` (`ms_can`) or `STP 61` (`sw_can`) before setting headers and **always restores `ATSP0`** in `finally`.
 - **Read-only boundary:** Body, TIPM, ABS, and SRS modules remain strictly **read-only**. Bidirectional control on ABS/SRS stays permanently excluded per `docs/specs/bidirectional-safety-spec.md`.
+- **Pin 16 battery safety:** Pin 16 (`+12V`) is unswitched on most vehicles. Budget ELM327 clones (including Classic BT adapters like the VP11) should be unplugged when parked; for leave-in logging, use hardware auto-sleep adapters (OBDLink/vLinker) and tear down active BT/BLE links on ignition-off/idle (see [`docs/specs/android-companion-sync-spec.md`](android-companion-sync-spec.md)).

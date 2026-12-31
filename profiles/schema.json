@@ -241,6 +241,11 @@
             }
           },
           "unit": { "type": "string" },
+          "verified_cal_ids": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "description": "Calibration IDs on which this actuator has been live-verified."
+          },
           "status": { "type": "string", "enum": ["verified", "planned"] },
           "notes": { "type": "string" }
         }

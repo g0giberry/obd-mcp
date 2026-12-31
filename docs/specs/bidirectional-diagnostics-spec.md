@@ -16,6 +16,42 @@ Rather than simply toggling an output and leaving interpretation to the user, ev
 2. **Composite Closed-Loop Tests:** Python-orchestrated multi-step sequences combining 1–2 verified `io_control` actuators (e.g., vent seal + purge pulse, or sequential cylinder injector cuts) with live sensor feedback to produce a structured health verdict.
 3. **ECU-Native Diagnostic Routines (`routine_control`):** KWP2000/UDS Service `31` (`31 01` start, `31 03` poll status, `31 02` stop) for diagnostics requiring ECU-internal sampling rates faster than Bluetooth ELM327 polling or OEM learned-state resets.
 
+> **Hardware Auto-Revert Requirement (`TesterPresent`):** v0.3 `io_control` requires an ECU-side auto-timeout that releases overrides automatically within ~3–5 s if `TesterPresent` (`3E`) stops (UDS `2F` / KWP2000 `30`). RAM-write protocols without a hardware auto-revert (such as Subaru SSM-over-CAN `B8`) are deferred to post-v0.3 (or restricted strictly to `koeo_only` checks with exact `verified_cal_ids` and documented hardware revert behavior).
+
+## 3-Stage Bidirectional Discovery & Verification
+Because ECUs do not expose a universal "list my actuators" bitmap—and blind scanning of write services on a live car is unsafe—discovery uses three strictly separated stages:
+
+### Stage 1A — Read-Only Sensor Eligibility (inside `obd_probe_vehicle_capabilities`)
+- Remains **100% read-only** with zero new bus writes and no extended diagnostic session.
+- Computes closed-loop eligibility purely from already-fetched Mode `01` supported PID bitmaps (`0x32` `EVAP_VAPOR_PRESSURE`, `0x2C`/`0x2D` EGR, `0x22`/`0x23` fuel rail pressure, `0x12` secondary air, `0x24`/`0x34`/`0x14` O2/AF, `bank_count`), Mode `0101` readiness monitor bits, and the matched profile's `actuators` counts (`verified` vs. `planned`).
+- *v0.3 prerequisite:* Add `0x12` (`SECONDARY_AIR_STATUS`) and `0x22`/`0x23` (`FUEL_RAIL_PRESSURE`) decoders to `PID_SPECS` in `src/obd2_mcp/pids.py`.
+
+### Stage 1B — Stationary KOEO Readiness Probe (`obd_probe_bidirectional_readiness`)
+- Separate opt-in tool routed through `ActuatorGuard` (pauses watch loop, requires `SPEED == 0 km/h` **and** `RPM == 0` KOEO fail-closed, logs to the SQLite audit table).
+- Enters only the matched ECU's declared `extended_session_cmd` and exits via `default_session_cmd` in `try/finally` (never sprays OEM-specific sessions like Chrysler `10 92` across unrelated makes).
+- Restricts non-actuating `ReturnControlToECU` (`2F <DID> 00`) probing strictly to **UDS (`uds_can` / `uds_29bit`) ECUs at KOEO** using curated candidate DIDs from the matched profile only.
+  - **Forbidden:** generic KWP2000 `30 <LID> 00` probing (on dialects such as Chrysler NGC4/GPEC2, subfunction `00` can command outputs OFF/0% rather than returning control) and Subaru SSM `B8` write-probing.
+- **NRC Verdict Classification:**
+  | Response | Classification |
+  |---|---|
+  | `0x6F` | `did_accepted_koeo` |
+  | `0x31` (`requestOutOfRange`) | `unsupported_did` |
+  | `0x11` (`serviceNotSupported`) | `service_unsupported` |
+  | `0x33` (`securityAccessDenied`) | `blocked_requires_security_access` (permanently out of scope) |
+  | `0x22` / `0x7E` / `0x7F` | `inconclusive_precondition` |
+- Never promotes an actuator to `"status": "verified"`.
+
+### Stage 2 — Curated Candidate Hypotheses
+- Make/Platform Packs (`profiles/makes/*.json`) and community references (`FreeSSM`, `ddt4all`/`PyREN`, `OBDb` headers/PIDs) provide `"planned"` actuator candidates.
+- Every `"planned"` candidate is treated strictly as an **unverified hypothesis** because trim options (e.g., NA vs. turbo, electric vs. clutch fan) and `cal_id` firmware revisions vary even within the same model year.
+
+### Stage 3 — Supervised Live Verification & Out-of-Band Promotion
+- Bounded `obd_verify_actuator_candidate(actuator_id, dry_run=True, confirm=False)` mode inside `ActuatorGuard`:
+  - Accepts only `"planned"` entries with explicit, static-validated `control_cmd_template` + `release_cmd` (no `"TBD"`, no excluded services or chassis ECUs).
+  - Enforces exact `cal_id` match for RAM-addressed protocols and tighter verification clamps (`duration_s <= 3`, conservative value caps, mandatory `dry_run=True` inspection first).
+  - Persists a **verification receipt** in SQLite (`audit_id`, VIN prefix, `cal_id`, `actuator_id`, observed telemetry delta, `release_status == "ok"`).
+- **Out-of-band human promotion gate:** No MCP tool may promote `"planned"` → `"verified"` (`obd_save_vehicle_profile` continues hard-rejecting `"status": "verified"`). Promotion happens only via a local CLI command run by the user (`uv run obd2-promote-actuator <profile_id> <actuator_id> --audit-id <id>`) or manual JSON edit, which verifies the SQLite receipt and writes `"status": "verified"` + `verified_cal_ids` onto `kind: "vehicle"` profiles only (never onto `kind: "make"` packs).
+
 ## Phased Diagnostic Tool Catalog
 
 ### Tier 1 — Core Powertrain & Emissions (v0.3 Initial Release)
@@ -89,3 +125,4 @@ Possible `status` values: `"ok"`, `"dry_run"`, `"aborted"`, `"failed"`.
 - `cooldown_s`: minimum cooldown window between repeated invocations (`0`–`600`)
 - `min_coolant_c`, `max_coolant_c`, `min_voltage_v`, `max_voltage_v`: per-actuator pre-flight thermal/electrical bounds
 - `safety_bounds`: live mid-test abort limits (`min_evap_vapor_kpa`, `max_voltage_v`, `min_rpm`, `max_rpm`, `max_pulses_per_session`)
+- `verified_cal_ids`: calibration IDs on which the actuator has been live-verified (used for per-actuator pinning and separating ECM vs. TCM `cal_id`s)

@@ -28,8 +28,10 @@
 
 ## v0.3 — Guarded Bidirectional Diagnostics (Next)
 *Spec:* [`docs/specs/bidirectional-safety-spec.md`](docs/specs/bidirectional-safety-spec.md) · [`docs/specs/bidirectional-diagnostics-spec.md`](docs/specs/bidirectional-diagnostics-spec.md)
+- [ ] Pre-v0.3 safety & PID prerequisites (`"10"` in `_WRITE_SERVICE_PREFIXES`, static actuator command/ECU validation in `save_profile`, non-loopback TCP actuation block, and Mode `01` PIDs `0x12`/`0x22`/`0x23`)
 - [ ] `ActuatorGuard` context manager implementing [`docs/specs/bidirectional-safety-spec.md`](docs/specs/bidirectional-safety-spec.md)
 - [ ] KWP2000/UDS session lifecycle (`10 92`/`10 03`, Service `31` routines `31 01`/`03`/`02`) with background `3E` TesterPresent keepalive and guaranteed `finally` release
+- [ ] 3-stage bidirectional discovery & verification workflow: Stage 1A read-only sensor eligibility in `obd_probe_vehicle_capabilities`, Stage 1B separate KOEO UDS readiness probe (`obd_probe_bidirectional_readiness`, audited, no blind scanning), Stage 2 curated `"planned"` Make/Platform candidates, and Stage 3 supervised `ActuatorGuard` verification (`obd_verify_actuator_candidate`) with out-of-band human promotion (CLI/manual edit + `verified_cal_ids`, preserving `save_profile`'s verified-actuator guard)
 - [ ] Three execution primitives (`io_control`, composite closed-loop tests, `routine_control`) with automatic before/during/after `monitor_pids` tracing
 - [ ] Tiered whitelisted diagnostic tools ([`docs/specs/bidirectional-diagnostics-spec.md`](docs/specs/bidirectional-diagnostics-spec.md), enabled only for `status: "verified"` profile actuators):
   - **Tier 1 Core:** `obd_test_evap_purge`, `obd_test_evap_vent`, `obd_test_evap_seal`, `obd_test_cooling_fan`, `obd_test_idle_rpm`, `obd_test_throttle_sweep`, `obd_test_injector_cut`, `obd_test_cylinder_balance`, `obd_test_fuel_pump`
@@ -43,7 +45,7 @@
 - [x] Cross-platform USB serial discovery (`comports()`) with auto-baudrate negotiation & `port@baud` syntax
 - [x] Smart `transport="auto"` routing, saved default adapter (`~/.config/obd2-mcp/adapter.json`), and adapter chipset detection (`ATI`/`STI`/`AT@1`/`ATAL`)
 - [x] Dual-bus adapter support (OBDLink EX / MX+ / vLinker STN `STP 53` MS-CAN & `STP 61` SW-CAN with guaranteed `ATSP0` restore)
-- [ ] Optional Android companion logger to capture headless drives and sync SQLite logs into `obd2-mcp`
+- [ ] Optional Android companion app for headless drive logging with SQLite sync and strictly read-only BT/BLE-to-TCP live bridge mode (loopback default, command allowlist, auto-disconnect for Pin 16 auto-sleep)
 
 ## v0.5 — Interactive UI (Antigravity MCP App)
 *Spec:* [`docs/specs/mcp-app-ui-spec.md`](docs/specs/mcp-app-ui-spec.md)

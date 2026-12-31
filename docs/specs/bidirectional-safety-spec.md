@@ -20,6 +20,8 @@ The following capabilities are permanently out of scope and must **never** be ex
 - **Running-engine transmission hydraulic/gear actuation:** Transmission solenoid checks are restricted strictly to `koeo_only` electrical click/current verification with `RPM == 0` (zero hydraulic line pressure).
 - **Stationary DPF regeneration:** Exhaust reaches ~600 °C+ during forced regeneration, creating a severe fire hazard.
 - **Ignition timing advance overrides:** Risk of knock/detonation and engine damage.
+- **Blind or brute-force actuator scanning:** Never sweep or iterate unknown Service `2F`, `30`, `31`, `3D`, or `B8` DIDs, LIDs, Routine IDs, or RAM write addresses on a live vehicle.
+- **Remote non-loopback TCP actuation:** `ActuatorGuard` must refuse bidirectional actuation over non-loopback `tcp` transports so physical operator presence at the vehicle is preserved.
 - **Any test while the vehicle is moving** (`SPEED != 0 km/h`).
 
 ## Mandatory Pre-Flight Interlocks
@@ -27,8 +29,9 @@ Before opening an extended diagnostic session, `ActuatorGuard` must verify:
 1. **Explicit approval:** `confirm is True` for the specific test and target value (bypassed only when `dry_run=True`).
 2. **Verified profile & exact calibration matching:**
    - The connected vehicle matches a profile with an actuator entry marked `"status": "verified"`.
-   - For **RAM-addressed protocols** (such as Subaru SSM-over-CAN), an **exact `cal_id` match** is mandatory because memory addresses can shift across ROM revisions.
-   - `obd_save_vehicle_profile` enforces in code that automated onboarding can never save an actuator with `"status": "verified"`.
+   - For **RAM-addressed protocols** (such as Subaru SSM-over-CAN) and whenever `verified_cal_ids` is present on an actuator entry, an **exact per-actuator `cal_id` match** is mandatory (preventing address shifts across ROM revisions and separating ECM vs. TCM `cal_id`s).
+   - `obd_save_vehicle_profile` enforces in code that automated onboarding can never save an actuator with `"status": "verified"`, and statically rejects `actuators` entries referencing excluded services (`04`, `10`, `11`, `27`, `34`, `36`, `37`) or ABS/SRS/EPS ECUs.
+   - *v0.3 prerequisite:* Add `"10"` (`DiagnosticSessionControl`) to `_WRITE_SERVICE_PREFIXES` in `src/obd2_mcp/elm327.py` so read-only paths cannot enter programming or extended diagnostic sessions.
 3. **Stationary check (fail-closed):** Live `SPEED` (`010D`) reads `0 km/h`. If speed cannot be read, **abort**.
 4. **Engine-state gate:** Live `RPM` (`010C`) — and `COOLANT_TEMP` (`0105`) where required — satisfies the actuator's `engine_state`:
    - `koeo_only`: requires `RPM == 0` (e.g., throttle sweep, fuel pump prime, EVAP vent seal, KOEO injector pulse, KOEO transmission solenoid click).
@@ -52,7 +55,7 @@ Before opening an extended diagnostic session, `ActuatorGuard` must verify:
    - Remember repository thread-safety rule: never hold `_io_lock` across `time.sleep` or `Event.wait`.
 2. **Pre-test baseline:** Capture a brief baseline snapshot (e.g., ~2s of relevant PIDs) before entering the extended session.
 3. **Enter extended session:** Switch header via `_target_ecu(tx_header, rx_header, ...)` and send `extended_session_cmd` (e.g., Chrysler `10 92` or UDS `10 03`).
-4. **Heartbeat failsafe (dead-man's switch):** Send `tester_present_cmd` (`3E` / `3E 00`) every ~1.5–2.0s while the control is active. Even if Bluetooth drops, the process crashes, or the adapter is unplugged, standard KWP2000/UDS ECUs cancel active overrides automatically within ~3–5s when TesterPresent stops.
+4. **Heartbeat failsafe (dead-man's switch):** Send `tester_present_cmd` (`3E` / `3E 00`) every ~1.5–2.0s while the control is active. Even if Bluetooth drops, the process crashes, or the adapter is unplugged, standard KWP2000/UDS ECUs cancel active overrides automatically within ~3–5s when TesterPresent stops. v0.3 `io_control` requires this ECU-side auto-revert; RAM-write protocols without hardware timeout (e.g., Subaru SSM `B8`) are excluded from running v0.3 tests.
 5. **Live mid-test abort watchdog:** While polling sensors during the active window:
    - If `SPEED > 0 km/h` (vehicle begins moving), **immediately release and abort**.
    - If `RPM` drops/spikes outside safe bounds for the test's `engine_state` (or `safety_bounds.min_rpm` / `safety_bounds.max_rpm`), **immediately release and abort**.
@@ -69,6 +72,11 @@ For `kind: "routine_control"` entries:
 2. Send `control_cmd_template` (`31 01 <routine_id>`) to start the routine.
 3. Poll `routine_status_cmd` (`31 03 <routine_id>`) while maintaining `TesterPresent` (`3E`) and enforcing the live watchdog and hard timeout.
 4. On abort, timeout, or exception, send `routine_stop_cmd` (`31 02 <routine_id>`) in `finally`, then exit to default session and restore broadcast headers.
+
+### Discovery & Verification Boundaries
+The following two tightly-bounded `ActuatorGuard` modes are the **only** exceptions to Core Principle #1's `"status": "verified"` execution requirement:
+1. **Stage 1B non-actuating readiness probe (`obd_probe_bidirectional_readiness`):** Strictly KOEO (`SPEED == 0 km/h` and `RPM == 0`), pauses rolling watch, uses only the matched ECU's declared `extended_session_cmd`/`default_session_cmd` with `try/finally` restoration, sends UDS `2F <DID> 00` only on curated profile candidates (never generic KWP2000 `30 <LID> 00`, never `31`, never SSM `B8`), logs to SQLite, and never promotes an actuator to `"verified"`.
+2. **Stage 3 supervised candidate verification (`obd_verify_actuator_candidate`):** Accepts only `"planned"` entries passing static command/ECU exclusion checks, enforces stricter duration/value clamps (`duration_s <= 3`, mandatory `dry_run=True` first), records an SQLite verification receipt, and never modifies profile files. Promotion to `"verified"` (with `verified_cal_ids`) is strictly out-of-band by the human (local CLI `obd2-promote-actuator` or manual JSON edit on `kind: "vehicle"` profiles only).
 
 ## Governed Tool Catalog
 The whitelisted MCP tools, execution primitives, closed-loop telemetry pairings, and rollout tiers governed by this safety contract are defined in [`docs/specs/bidirectional-diagnostics-spec.md`](bidirectional-diagnostics-spec.md).
