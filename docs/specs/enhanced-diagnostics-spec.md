@@ -8,6 +8,8 @@ This specification defines the v0.2 enhanced read-only diagnostic stack, ECU hea
 3. Let any plugin user say *"add the connected vehicle profile"* in plain language to produce a validated, layered profile that hot-reloads immediately.
 4. Degrade gracefully when a profile's preset requests PIDs a specific vehicle does not support.
 
+![obd2-mcp Connection, Rolling Watch, and Onboarding Workflows](../diagrams/diagnostic-and-watch-workflow.drawio.svg)
+
 ## ECU Targeting (`OBDClient._target_ecu`)
 - Acquires `OBDClient._io_lock` for the duration of the command sequence (never sleeps inside `_io_lock`).
 - **11-bit CAN (`7E0` / `7E8`):** Sends `ATSH <tx_header>`. Restores `ATSH 7DF` (or profile `quirks.broadcast_header`) in `finally`.

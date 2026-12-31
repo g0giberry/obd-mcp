@@ -7,6 +7,8 @@ This specification defines a strictly read-only, local-first diagnostic knowledg
 
 This milestone is **100% read-only** and independent of v0.3 bidirectional actuation and v0.5 UI work.
 
+![v0.6 Service Manuals and NHTSA Intelligence Architecture](../diagrams/service-manuals-and-nhtsa-architecture.drawio.svg)
+
 ---
 
 ## 1. Goals & Non-Goals

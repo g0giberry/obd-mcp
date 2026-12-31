@@ -10,6 +10,8 @@ For the whitelisted MCP tool catalog, execution primitives, closed-loop health m
 3. **Fail closed:** If any required pre-flight sensor cannot be read, returns `NO DATA`, or falls outside safe bounds, **abort before opening an extended diagnostic session**.
 4. **Fail-safe to ECU control:** Loss of connection, timeout, watchdog trigger, or exception must return control to the ECU immediately.
 
+![v0.3 Bidirectional Safety Architecture](../diagrams/bidirectional-safety-architecture.drawio.svg)
+
 ## Permanent Exclusions
 The following capabilities are permanently out of scope and must **never** be exposed as MCP tools or accepted in profile `actuators`:
 - Safety-critical chassis systems: **ABS/brakes**, **SRS/airbags**, and **electric power steering (EPS)**.

@@ -13,6 +13,20 @@ An extensible **Model Context Protocol (MCP)** server for automotive OBD-II diag
 - **Safety-first by default:** Read-only diagnostics, blocked state-changing raw commands unless `allow_write=True`, and guarded Mode `04` clearing requiring `confirm=True` and `SPEED == 0 km/h`.
 - **SQLite diagnostic history:** Snapshots, traces, and auto-stall captures saved to `~/.local/share/obd2-mcp/history.db` (override with `OBD2_DB_PATH`).
 
+## How It Works
+
+### System Architecture
+All diagrams below are editable **draw.io** `.drawio.svg` files — see [`docs/diagrams/README.md`](docs/diagrams/README.md) for the full index and editing instructions.
+
+![obd2-mcp System Architecture and Transport Stack](docs/diagrams/system-architecture.drawio.svg)
+
+*Details: [`docs/specs/architecture.md`](docs/specs/architecture.md)*
+
+### Connection, Rolling Watch & Onboarding Workflows
+![obd2-mcp Connection, Rolling Watch, and Onboarding Workflows](docs/diagrams/diagnostic-and-watch-workflow.drawio.svg)
+
+*Details: [`docs/specs/adapters-and-buses-spec.md`](docs/specs/adapters-and-buses-spec.md) · [`docs/specs/enhanced-diagnostics-spec.md`](docs/specs/enhanced-diagnostics-spec.md)*
+
 ## Quick Start
 
 ### 1. Build the macOS Bluetooth RFCOMM bridge *(optional — macOS Classic BT only)*
@@ -81,7 +95,10 @@ uv run obd2-import-obdb path/to/signalsets/v3/default.json \
 
 See [`docs/specs/vehicle-profiles-spec.md`](docs/specs/vehicle-profiles-spec.md) for the full specification.
 
+![Layered Vehicle Profiles, Matching, and Cal-ID Gating](docs/diagrams/profile-inheritance-and-matching.drawio.svg)
+
 ## Documentation
+- [`docs/diagrams/README.md`](docs/diagrams/README.md) — Editable draw.io architecture & workflow diagrams (`.drawio.svg`)
 - [`ROADMAP.md`](ROADMAP.md) — Phased roadmap from v0.1 through v0.6 (each milestone linked to its spec)
 - [`docs/specs/architecture.md`](docs/specs/architecture.md) — System architecture, transports, ISO-TP, SQLite schema, and MCP tool catalog (v0.1/v0.2)
 - [`docs/specs/vehicle-profiles-spec.md`](docs/specs/vehicle-profiles-spec.md) — Layered trait/make/vehicle profile schema and matching precedence

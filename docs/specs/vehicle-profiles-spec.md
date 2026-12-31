@@ -2,6 +2,8 @@
 
 Vehicle profiles let `obd2-mcp` adapt to any make, model, year, or engine using declarative, composable JSON files validated against [`profiles/schema.json`](../../profiles/schema.json).
 
+![Layered Vehicle Profiles, Matching, and Cal-ID Gating](../diagrams/profile-inheritance-and-matching.drawio.svg)
+
 ## Layered Architecture (Traits → Make Packs → Vehicle Packs)
 1. **Trait Packs (`kind: "trait"`, `profiles/traits/`):** Reusable protocol and capability building blocks (e.g., `trait-can-11bit`, `trait-can-29bit`, `trait-uds-can`, `trait-kwp2000-can`, `trait-ssm-can`, `trait-wideband-af`). Traits are never matched directly against a vehicle VIN.
 2. **Make Packs (`kind: "make"`, `profiles/makes/`):** OEM-level defaults matching broadly by WMI prefixes (e.g., `make-chrysler`, `make-subaru`, `make-ford`, `make-gm`, `make-toyota`, `make-honda`). Compose one or more `traits` and define typical ECU headers, common OEM DTC overrides, watch presets, and experimental candidate PIDs.

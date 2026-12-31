@@ -3,39 +3,7 @@
 ## Overview
 `obd2-mcp` is a local-first, stdio-based MCP server written in Python (`>=3.11`) with a small compiled macOS Swift helper (`bin/rfcomm-bridge`) for native `IOBluetooth` Classic SPP access.
 
-```text
-┌─────────────────────┐      stdio JSON-RPC      ┌──────────────────────────┐
-│  MCP Client / AGY   │ ◄──────────────────────► │  obd2_mcp.server         │
-│  (obd2-diagnostics) │                          │  (MCPServer / mcp 2.x)   │
-└─────────────────────┘                          └────────────┬─────────────┘
-                                                              │
-                                                 ┌────────────▼─────────────┐
-                                                 │  OBDClient (elm327.py)   │
-                                                 │  - _io_lock (RLock)      │
-                                                 │  - _target_ecu (11/29b)  │
-                                                 │  - rolling watch thread  │
-                                                 │  - ProfileRegistry       │
-                                                 └─┬──────────┬───────────┬─┘
-                                                   │          │           │
-                       ┌───────────────────────────┘          │           └────────────────────┐
-                       ▼                                      ▼                                ▼
-         ┌──────────────────────────┐           ┌──────────────────────────┐     ┌──────────────────────────┐
-         │  isotp.py / pids.py      │           │  storage.py (SQLite)     │     │  profiles/ (JSON Schema) │
-         │  - ISO 15765-4 CAN       │           │  - sessions              │     │  - traits/ (reusable)    │
-         │  - Mode 01/02/03/06/09   │           │  - trace_samples         │     │  - makes/ (OEM packs)    │
-         │  - Enhanced 18/19/21/22  │           └──────────────────────────┘     │  - <make>/ (vehicles)    │
-         │    & SSM-over-CAN        │                                            │  - ~/.config/obd2-mcp/   │
-         └──────────────────────────┘                                            └──────────────────────────┘
-                                                              │
-                                                ┌─────────────▼────────────┐
-                                                │  transports.py           │
-                                                │  - MacOSRFCOMMTransport  │──► bin/rfcomm-bridge (NDJSON)
-                                                │  - BLETransport (bleak)  │──► GATT UART (optional extra)
-                                                │  - SerialTransport       │──► /dev/cu.* / ttyUSB* / COM*
-                                                │  - TCPTransport          │──► host:port (Wi-Fi / Android)
-                                                │  - MockTransport         │──► 2012 Chrysler 200 sim
-                                                └──────────────────────────┘
-```
+![obd2-mcp System Architecture and Transport Stack](../diagrams/system-architecture.drawio.svg)
 
 ## Transport Layer (`src/obd2_mcp/transports.py`)
 All transports implement `BaseTransport`: `connect()`, `disconnect()`, `is_connected()`, and `send(command, timeout)`.
