@@ -837,6 +837,7 @@ class MockTransport(BaseTransport):
         self._stored_dtcs: list[tuple[int, int]] = [(0x04, 0x20)]  # P0420
         self._distance_since_clear = 23262
         self._rpm_override: float | None = None
+        self._speed_override: int | None = None
         self._tx_header = "7DF"
         self._can_priority = "18"
         self._rx_filter: str | None = None
@@ -845,6 +846,10 @@ class MockTransport(BaseTransport):
     def set_rpm_override(self, rpm: float | None) -> None:
         """Override simulated RPM (e.g. 0.0 to simulate a stall in tests)."""
         self._rpm_override = rpm
+
+    def set_speed_override(self, kmh: int | None) -> None:
+        """Override simulated vehicle speed in km/h (negative value simulates NO DATA)."""
+        self._speed_override = kmh
 
     def connect(self) -> dict[str, Any]:
         self._connected = True
@@ -1003,6 +1008,13 @@ class MockTransport(BaseTransport):
         rpm_val = (755 + 15 * math.sin(t * 0.3)) if self._rpm_override is None else max(0.0, self._rpm_override)
         rpm_raw = int(rpm_val * 4)
 
+        if cmd == "010D" and self._speed_override is not None and self._speed_override < 0:
+            return ["NO DATA"]
+        speed_byte = (
+            max(0, min(255, int(self._speed_override)))
+            if self._speed_override is not None
+            else 0
+        )
         m01: dict[str, list[int]] = {
             "0103": [0x02, 0x02],
             "0104": [79],
@@ -1013,7 +1025,7 @@ class MockTransport(BaseTransport):
             "0109": [134],
             "010B": [35],
             "010C": [(rpm_raw >> 8) & 0xFF, rpm_raw & 0xFF],
-            "010D": [0],
+            "010D": [speed_byte],
             "010E": [149],
             "010F": [54],
             "0111": [31],

@@ -146,28 +146,76 @@ def test_client_mock_end_to_end(tmp_path):
     client.disconnect()
 
 
-def test_safety_guards():
+def test_safety_guards(tmp_path, monkeypatch):
+    from obd2_mcp import server
+
+    store = DiagnosticStore(db_path=tmp_path / "safety.db")
     client = OBDClient()
     client.connect(transport="mock")
+    monkeypatch.setattr(server, "_client", client)
+    monkeypatch.setattr(server, "_store", store)
+    monkeypatch.delenv("OBD2_ALLOW_RAW_WRITES", raising=False)
+    monkeypatch.delenv("OBD2_ALLOW_CLEAR_DTCS", raising=False)
 
-    # Raw write/reset/clear blocked by default
-    for blocked in ("04", "11 01", "14 FF FF FF", "2E F1 90 00", "31 01 02 03"):
-        with pytest.raises(PermissionError):
-            client.raw_command(blocked, allow_write=False)
+    try:
+        # Raw write/reset/session/clear blocked when allow_write=False
+        for blocked in ("04", "10 03", "10 92", "11 01", "14 FF FF FF", "2E F1 90 00", "31 01 02 03"):
+            with pytest.raises(PermissionError):
+                client.raw_command(blocked, allow_write=False)
 
-    # Read-only Mode 22 allowed
-    res = client.raw_command("22 F4 05", allow_write=False)
-    assert res["command"] == "22 F4 05"
+        # Even allow_write=True is blocked without server-side OBD2_ALLOW_RAW_WRITES=1
+        with pytest.raises(PermissionError, match="OBD2_ALLOW_RAW_WRITES"):
+            client.raw_command("10 03", allow_write=True)
 
-    # clear_dtcs requires confirm=True
-    denied = client.clear_dtcs(confirm=False)
-    assert denied["cleared"] is False
+        # Both allow_write=True AND OBD2_ALLOW_RAW_WRITES=1 permits raw write
+        monkeypatch.setenv("OBD2_ALLOW_RAW_WRITES", "1")
+        res_sess = client.raw_command("10 03", allow_write=True)
+        assert res_sess["command"] == "10 03"
 
-    # clear_dtcs with confirm=True succeeds on mock (speed == 0)
-    cleared = client.clear_dtcs(confirm=True)
-    assert cleared["cleared"] is True
-    assert client.read_dtcs(include_freeze_frame=False)["stored"] == []
-    client.disconnect()
+        # Read-only Mode 22 allowed without env flag
+        monkeypatch.delenv("OBD2_ALLOW_RAW_WRITES", raising=False)
+        res = client.raw_command("22 F4 05", allow_write=False)
+        assert res["command"] == "22 F4 05"
+
+        # clear_dtcs blocked without server-side OBD2_ALLOW_CLEAR_DTCS=1
+        denied_env = client.clear_dtcs(confirm=True)
+        assert denied_env["cleared"] is False
+        assert "OBD2_ALLOW_CLEAR_DTCS" in denied_env["reason"]
+
+        # clear_dtcs still requires confirm=True even with env flag set
+        monkeypatch.setenv("OBD2_ALLOW_CLEAR_DTCS", "1")
+        denied = client.clear_dtcs(confirm=False)
+        assert denied["cleared"] is False
+
+        # Moving vehicle fails closed and preserves stored DTCs
+        client._transport.set_speed_override(25)
+        denied_moving = client.clear_dtcs(confirm=True)
+        assert denied_moving["cleared"] is False
+        assert "moving" in denied_moving["reason"]
+        assert client.read_dtcs(include_freeze_frame=False)["stored"][0]["code"] == "P0420"
+
+        # Unreadable speed (NO DATA) fails closed and preserves stored DTCs
+        client._transport.set_speed_override(-1)
+        denied_nodata = client.clear_dtcs(confirm=True)
+        assert denied_nodata["cleared"] is False
+        assert "could not verify vehicle speed" in denied_nodata["reason"]
+        assert client.read_dtcs(include_freeze_frame=False)["stored"][0]["code"] == "P0420"
+
+        # Stationary clear via server saves pre-clear backup snapshot BEFORE clearing
+        client._transport.set_speed_override(0)
+        cleared = server.obd_clear_dtcs(confirm=True)
+        assert cleared["cleared"] is True
+        assert cleared["backup_session_id"] is not None
+        assert cleared["backup_summary"]["stored_count"] == 1
+        assert cleared["backup_summary"]["has_freeze_frame"] is True
+        backup = store.get_session(cleared["backup_session_id"])
+        assert backup is not None
+        assert backup["label"] == "Pre-clear DTC backup"
+        assert backup["summary"]["dtcs"]["stored"][0]["code"] == "P0420"
+        assert backup["summary"]["dtcs"]["freeze_frame"]["dtc"]["7E8"]["code"] == "P0420"
+        assert client.read_dtcs(include_freeze_frame=False)["stored"] == []
+    finally:
+        client.disconnect()
 
 
 def test_rolling_watch_auto_freeze_and_interleaving():
@@ -1320,3 +1368,171 @@ def test_enhanced_pid_verified_cal_id_gating_and_summary_confidence(tmp_path, mo
     assert res_exp["readings"]["m22_coolant"]["cal_id_verified"] is False
 
     client.disconnect()
+
+
+def test_runtime_vin_masking_at_mcp_boundary(tmp_path, monkeypatch):
+    from obd2_mcp import server
+
+    store = DiagnosticStore(db_path=tmp_path / "mask.db")
+    client = OBDClient()
+    client.connect(transport="mock")
+    monkeypatch.setattr(server, "_client", client)
+    monkeypatch.setattr(server, "_store", store)
+    monkeypatch.delenv("OBD2_MASK_VIN", raising=False)
+
+    raw_vin = "1C3CCBBG0CN000001"
+    masked_vin = "1C3CCBBG*CN******"
+
+    try:
+        # Default-on masking at MCP boundary while profile matching & SQLite retain full VIN
+        summary = server.obd_vehicle_summary(save_to_db=True)
+        assert summary["matched_profile"]["id"] == "chrysler-200-2012-3.6l-pentastar"
+        assert summary["identity"]["7E8"]["vin"] == masked_vin
+        assert summary["identity"]["7E8"]["vin_masked"] is True
+        fp = summary["identity"]["7E8"]["vin_fingerprint"]
+        assert fp.startswith("sha256:")
+        assert raw_vin not in str(summary)
+
+        sid = summary["session_id"]
+        # On-disk SQLite keeps the real VIN for local correlation/matching
+        raw_db_session = store.get_session(sid)
+        assert raw_db_session is not None
+        assert raw_db_session["vin"] == raw_vin
+
+        # MCP history & discovery tools return masked VIN with matching fingerprint
+        disc = server.obd_discover_adapters(scan_ble=False)
+        assert disc["status"]["vin"] == masked_vin
+        assert disc["status"]["vin_fingerprint"] == fp
+
+        probe = server.obd_probe_vehicle_capabilities()
+        assert probe["identity"]["7E8"]["vin"] == masked_vin
+        assert raw_vin not in str(probe)
+
+        sessions = server.obd_list_sessions()
+        assert sessions["sessions"][0]["vin"] == masked_vin
+        assert sessions["sessions"][0]["vin_fingerprint"] == fp
+
+        loaded = server.obd_get_session(sid)
+        assert loaded["session"]["vin"] == masked_vin
+        assert loaded["session"]["summary"]["identity"]["7E8"]["vin"] == masked_vin
+
+        # Raw Mode 09 02 hex response is redacted at MCP boundary
+        raw_0902 = server.obd_raw_command("0902")
+        assert raw_0902["vin_masked"] is True
+        assert raw_0902["vin"] == masked_vin
+        assert raw_0902["vin_fingerprint"] == fp
+        assert "redacted" in raw_0902["raw_lines"][0].lower()
+        assert "49 02" not in str(raw_0902["parsed_by_ecu"])
+
+        # Explicit opt-out returns unmasked VIN and raw hex
+        monkeypatch.setenv("OBD2_MASK_VIN", "0")
+        unmasked_summary = server.obd_vehicle_summary(save_to_db=False)
+        assert unmasked_summary["identity"]["7E8"]["vin"] == raw_vin
+        unmasked_0902 = server.obd_raw_command("0902")
+        assert "49 02" in str(unmasked_0902["parsed_by_ecu"])
+    finally:
+        client.disconnect()
+
+
+def test_adaptive_poll_throttle_and_bus_load_guard(monkeypatch):
+    import time
+
+    from obd2_mcp.elm327 import AdaptivePollThrottle
+    from obd2_mcp.transports import MockTransport
+
+    monkeypatch.delenv("OBD2_MIN_POLL_INTERVAL_MS", raising=False)
+
+    # 1. Per-PID floor clamping (6 PIDs * 20ms = 120ms floor)
+    t = AdaptivePollThrottle(requested_interval_s=0.05, pid_count=6)
+    assert t.base_interval_s == pytest.approx(0.12)
+    assert t.floor_clamped is True
+    assert t.snapshot()["base_interval_ms"] == 120
+
+    # 2. Env override explicitly replaces default per-PID floor (can raise or lower)
+    monkeypatch.setenv("OBD2_MIN_POLL_INTERVAL_MS", "250")
+    t_env = AdaptivePollThrottle(requested_interval_s=0.05, pid_count=2)
+    assert t_env.base_interval_s == pytest.approx(0.25)
+    assert t_env.floor_clamped is True
+    monkeypatch.setenv("OBD2_MIN_POLL_INTERVAL_MS", "20")
+    t_fast = AdaptivePollThrottle(requested_interval_s=0.02, pid_count=6)
+    assert t_fast.base_interval_s == pytest.approx(0.02)
+    assert t_fast.snapshot()["base_interval_ms"] == 20
+    assert t_fast.floor_clamped is False
+    monkeypatch.delenv("OBD2_MIN_POLL_INTERVAL_MS", raising=False)
+
+    # 3. Latency overrun backoff + minimum breather
+    t2 = AdaptivePollThrottle(requested_interval_s=0.10, pid_count=2, max_interval_s=2.0)
+    sleep_s = t2.record_cycle(0.12, had_values=True)
+    assert t2.effective_interval_s > 0.10
+    assert sleep_s >= t2.min_breather_s
+    assert t2.overrun_count == 1
+    assert t2.throttle_events == 1
+
+    # 4. Five healthy cycles gradually recover toward base interval
+    backed_off = t2.effective_interval_s
+    for _ in range(5):
+        t2.record_cycle(0.01, had_values=True)
+    assert t2.effective_interval_s < backed_off
+
+    # 5. Exponential error backoff capped at max_interval_s, snapping back on recovery
+    t3 = AdaptivePollThrottle(requested_interval_s=0.10, pid_count=1, max_interval_s=1.0)
+    first_err = t3.record_error()
+    second_err = t3.record_error()
+    assert second_err > first_err
+    for _ in range(5):
+        t3.record_error()
+    assert t3.effective_interval_s == pytest.approx(1.0)
+    # Single fast healthy cycle snaps immediately back to base cadence
+    t3.record_cycle(0.01, had_values=True)
+    assert t3.effective_interval_s == pytest.approx(t3.base_interval_s)
+
+    # If a latency overrun preceded an error burst, snap back to that healthy overrun cadence
+    t4 = AdaptivePollThrottle(requested_interval_s=0.10, pid_count=1, max_interval_s=1.0)
+    t4.record_cycle(0.12, had_values=True)
+    overrun_cadence = t4.effective_interval_s
+    assert overrun_cadence > t4.base_interval_s
+    t4.record_error()
+    t4.record_error()
+    assert t4.effective_interval_s > overrun_cadence
+    t4.record_cycle(0.01, had_values=True)
+    assert t4.effective_interval_s == pytest.approx(overrun_cadence)
+
+    # 6. Integration with record_trace() and start_watch() using slow/transient-error mock
+    class SlowMockTransport(MockTransport):
+        def __init__(self) -> None:
+            super().__init__()
+            self._poll_calls = 0
+            self._inject_slow = False
+            self._inject_error = False
+
+        def send(self, command: str, timeout: float = 2.5) -> list[str]:
+            if self._inject_slow and command.startswith("01") and command != "0100":
+                self._poll_calls += 1
+                time.sleep(0.045)
+                if self._inject_error and self._poll_calls == 2:
+                    raise RuntimeError("transient bus busy")
+            return super().send(command, timeout=timeout)
+
+    client = OBDClient()
+    transport = SlowMockTransport()
+    transport.connect()
+    client._transport = transport
+    client._init_elm327()
+    client._discover_supported_pids()
+    client._initialized = True
+    try:
+        transport._inject_slow = True
+        trace = client.record_trace(pids=["RPM", "COOLANT_TEMP"], duration_seconds=0.35, interval_ms=50)
+        assert trace["throttle"]["throttled"] is True
+        assert trace["throttle"]["throttle_events"] >= 1
+        assert trace["throttle"]["effective_interval_ms"] > trace["throttle"]["base_interval_ms"]
+
+        transport._poll_calls = 0
+        transport._inject_error = True
+        client.start_watch(pids=["RPM", "O2_B1S1"], window_seconds=5.0, interval_ms=50, auto_freeze_on_stall=False)
+        time.sleep(0.45)
+        cap = client.capture_watch(stop_after=True)
+        assert cap["throttle"]["throttled"] is True
+        assert cap["throttle"]["throttle_events"] >= 1
+    finally:
+        client.disconnect()

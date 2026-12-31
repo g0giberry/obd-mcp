@@ -10,7 +10,8 @@ An extensible **Model Context Protocol (MCP)** server for automotive OBD-II diag
 - **Plain-language vehicle onboarding:** Ask *"add the connected vehicle profile"* to trigger the `obd2-onboard-vehicle` skill (`obd_probe_vehicle_capabilities` → `obd_save_vehicle_profile` with hot-reload).
 - **Dashcam-style rolling watch mode:** Continuous background ring buffer (default 30s, max 300s) with capability-aware PID substitution (`O2_B1S1` → `AF_B1S1`) and **auto-freeze on stall**.
 - **OBDb signalset importer:** `obd2-import-obdb` converts community OBDb v3 `default.json` signalsets into schema-valid profiles.
-- **Safety-first by default:** Read-only diagnostics, blocked state-changing raw commands unless `allow_write=True`, and guarded Mode `04` clearing requiring `confirm=True` and `SPEED == 0 km/h`.
+- **Safety-first & privacy-by-default:** Read-only diagnostics, runtime VIN masking at the MCP output boundary (`OBD2_MASK_VIN=1` default; set `0` to disable), dual-gated raw writes (including session control `10`) requiring `allow_write=True` **and** `OBD2_ALLOW_RAW_WRITES=1`, dual-gated Mode `04` clearing requiring `confirm=True`, `OBD2_ALLOW_CLEAR_DTCS=1`, a fail-closed stationary `SPEED == 0 km/h` check, and an automatic pre-clear DTC/freeze-frame SQLite backup.
+- **Adaptive bus-load throttle:** `obd_record_trace` and rolling watch enforce per-PID polling floors (override via `OBD2_MIN_POLL_INTERVAL_MS`), automatic latency/error backoff, and gradual recovery with `throttle` telemetry.
 - **SQLite diagnostic history:** Snapshots, traces, and auto-stall captures saved to `~/.local/share/obd2-mcp/history.db` (override with `OBD2_DB_PATH`).
 
 ## How It Works

@@ -29,3 +29,15 @@ A line containing `pii-guard: allow` is skipped in non-JSON source/doc files (in
 2. **Test suite (`test_no_real_vins_or_macs_in_repo`):** Runs `scan_repo(REPO_ROOT)` during `uv run pytest -v`, catching leaks even when git hooks are not installed.
 3. **GitHub Actions CI (`.github/workflows/ci.yml`):** Runs `python3 scripts/check-pii.py --all` and `uv run pytest -v` on every push to `main` and every pull request.
 4. **Runtime guard (`ProfileRegistry.save_profile(..., scope="repo")`):** Rejects profiles containing likely real VINs or personal MAC addresses before writing to the repository. Local `scope="user"` saves (`~/.config/obd2-mcp/profiles/`) remain unrestricted for private notes.
+
+## Runtime VIN Masking (`OBD2_MASK_VIN`)
+In addition to protecting the repository from committed PII, `obd2-mcp` masks VINs by default at the MCP server output boundary so personal 17-character VINs are not sent to cloud LLM providers during live diagnostic sessions.
+
+- **Environment toggle:** `OBD2_MASK_VIN` defaults to enabled (`1`). Set `OBD2_MASK_VIN=0` (or `false` / `off` / `no`) in the MCP server environment to disable masking locally.
+- **Mask format (`mask_vin`):** Preserves WMI, VDS, model year, and assembly plant while masking the check digit (position 9) and 6-character production serial (positions 12–17): `vin[:8] + "*" + vin[9:11] + "******"` (e.g., `1C3CCBBG*CN******`), matching the non-PII prefix used by `mask_vin_for_vpic`.
+- **Stable correlation fingerprint (`vin_fingerprint`):** `"sha256:" + sha256(vin.strip().upper())[:12]` is attached alongside masked VINs so AI agents can correlate multiple sessions for the same vehicle without seeing the serial number.
+- **Recursive sanitization (`redact_vin_payload`):** Applied non-mutatingly to MCP tool return payloads in `src/obd2_mcp/server.py`:
+  - Masks `"vin"` dictionary keys and attaches `"vin_fingerprint"` and `"vin_masked": true`.
+  - Masks stray 17-character VIN strings matching either known connected VINs or `is_likely_real_vin()`.
+  - Redacts Mode `09 02` (`49 02`) and UDS `22 F1 90` (`62 F1 90`) ASCII-hex VIN payloads in `obd_raw_command` and `obd_probe_vehicle_capabilities`.
+- **Local fidelity:** `OBDClient` retains the full VIN internally for exact vehicle profile matching and local SQLite (`history.db`) storage. Masking runs **after** local persistence, so `obd_list_sessions` and `obd_get_session` also return masked VINs when `OBD2_MASK_VIN` is enabled while the on-disk database keeps the exact record.

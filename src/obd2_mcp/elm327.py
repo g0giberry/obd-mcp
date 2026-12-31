@@ -6,10 +6,11 @@ from collections import deque
 from contextlib import contextmanager
 import logging
 import math
+import os
 import statistics
 import threading
 import time
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from .isotp import parse_isotp, parse_isotp_all, parse_supported_bitmap
 from .pids import (
@@ -26,6 +27,7 @@ from .pids import (
     describe_dtc,
     resolve_pid,
 )
+from .pii_guard import env_flag_enabled
 from .profiles import ProfileRegistry, describe_dtc_with_profile
 from .transports import BaseTransport, TransportError, create_transport, save_adapter_config
 
@@ -34,6 +36,7 @@ log = logging.getLogger(__name__)
 # Services that write, clear, reset, or modify ECU state (blocked unless allow_write=True)
 _WRITE_SERVICE_PREFIXES = (
     "04",  # Clear DTCs
+    "10",  # Diagnostic Session Control (UDS/KWP2000)
     "11",  # ECU Reset
     "14",  # Clear Diagnostic Information (UDS)
     "27",  # Security Access
@@ -155,6 +158,114 @@ DEFAULT_ENHANCED_PROBE_COMMANDS = [
 ]
 
 
+class AdaptivePollThrottle:
+    """Bus-load guard that clamps minimum poll intervals and backs off on latency/errors."""
+
+    def __init__(
+        self,
+        requested_interval_s: float,
+        pid_count: int,
+        max_interval_s: float | None = None,
+        min_breather_s: float = 0.02,
+    ) -> None:
+        pid_floor_s = min(1.0, max(0.05, 0.02 * max(1, int(pid_count))))
+        floor_s = pid_floor_s
+        raw_env = os.environ.get("OBD2_MIN_POLL_INTERVAL_MS")
+        if raw_env:
+            try:
+                parsed_ms = float(raw_env.strip())
+                if parsed_ms > 0:
+                    floor_s = max(0.01, min(2.0, parsed_ms / 1000.0))
+            except ValueError:
+                pass
+        self.requested_interval_s = float(requested_interval_s)
+        self.base_interval_s = max(floor_s, min(2.0, self.requested_interval_s))
+        self.effective_interval_s = self.base_interval_s
+        self._last_healthy_interval_s = self.base_interval_s
+        self._in_error_backoff = False
+        self.max_interval_s = (
+            float(max_interval_s)
+            if max_interval_s is not None
+            else min(5.0, max(self.base_interval_s * 4.0, 2.0))
+        )
+        self.min_breather_s = max(0.005, float(min_breather_s))
+        self.floor_clamped = self.base_interval_s > self.requested_interval_s + 1e-6
+        self.throttle_events = 0
+        self.overrun_count = 0
+        self.consecutive_errors = 0
+        self.clean_streak = 0
+        self.max_cycle_s = 0.0
+
+    def record_cycle(self, cycle_elapsed_s: float, had_values: bool) -> float:
+        """Update backoff state after a polling cycle and return recommended sleep seconds."""
+        self.max_cycle_s = max(self.max_cycle_s, cycle_elapsed_s)
+        if not had_values:
+            return self.record_error()
+        if cycle_elapsed_s > self.effective_interval_s * 0.85:
+            self._in_error_backoff = False
+            self.overrun_count += 1
+            self.throttle_events += 1
+            self.consecutive_errors = 0
+            self.clean_streak = 0
+            self.effective_interval_s = min(
+                self.max_interval_s,
+                max(self.effective_interval_s * 1.5, cycle_elapsed_s * 1.35),
+            )
+            self._last_healthy_interval_s = self.effective_interval_s
+            return max(self.min_breather_s, self.effective_interval_s - cycle_elapsed_s)
+        if self._in_error_backoff:
+            self.effective_interval_s = min(
+                self.max_interval_s,
+                max(self._last_healthy_interval_s, cycle_elapsed_s * 1.35),
+            )
+            self._in_error_backoff = False
+            self.consecutive_errors = 0
+            self.clean_streak = 0
+            return max(0.0, self.effective_interval_s - cycle_elapsed_s)
+        self.consecutive_errors = 0
+        if cycle_elapsed_s <= self.effective_interval_s * 0.65:
+            self.clean_streak += 1
+            if self.clean_streak >= 5 and self.effective_interval_s > self.base_interval_s:
+                self.effective_interval_s = max(
+                    self.base_interval_s,
+                    self.effective_interval_s * 0.85,
+                )
+                self._last_healthy_interval_s = self.effective_interval_s
+                self.clean_streak = 0
+        else:
+            self.clean_streak = 0
+        return max(0.0, self.effective_interval_s - cycle_elapsed_s)
+
+    def record_error(self) -> float:
+        """Apply exponential backoff after an adapter error or empty polling cycle."""
+        self._in_error_backoff = True
+        self.consecutive_errors += 1
+        self.throttle_events += 1
+        self.clean_streak = 0
+        backoff_s = 0.25 * (2 ** min(self.consecutive_errors - 1, 4))
+        self.effective_interval_s = min(
+            self.max_interval_s,
+            max(self.effective_interval_s * 2.0, backoff_s),
+        )
+        return self.effective_interval_s
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "requested_interval_ms": int(round(self.requested_interval_s * 1000)),
+            "base_interval_ms": int(round(self.base_interval_s * 1000)),
+            "effective_interval_ms": int(round(self.effective_interval_s * 1000)),
+            "floor_clamped": self.floor_clamped,
+            "throttled": (
+                self.effective_interval_s > self.base_interval_s + 1e-6
+                or self.throttle_events > 0
+            ),
+            "throttle_events": self.throttle_events,
+            "overrun_count": self.overrun_count,
+            "consecutive_errors": self.consecutive_errors,
+            "max_cycle_ms": int(round(self.max_cycle_s * 1000)),
+        }
+
+
 class OBDClient:
     """Manages adapter connection, initialization, PID caching, and diagnostic queries."""
 
@@ -189,6 +300,11 @@ class OBDClient:
         self._watch_total_samples: int = 0
         self._watch_last_error: str | None = None
         self._watch_events: list[dict[str, Any]] = []
+        self._watch_throttle: AdaptivePollThrottle | None = None
+
+    @property
+    def cached_vin(self) -> str | None:
+        return self._cached_vin
 
     @property
     def is_connected(self) -> bool:
@@ -593,7 +709,6 @@ class OBDClient:
     ) -> dict[str, Any]:
         self.ensure_connected()
         duration = max(1.0, min(600.0, float(duration_seconds)))
-        interval_s = max(0.05, float(interval_ms) / 1000.0)
 
         specs = []
         unknown = []
@@ -606,6 +721,10 @@ class OBDClient:
         if not specs:
             raise ValueError(f"No valid PIDs resolved from {pids!r}")
 
+        throttle = AdaptivePollThrottle(
+            requested_interval_s=float(interval_ms) / 1000.0,
+            pid_count=len(specs),
+        )
         samples: list[dict[str, Any]] = []
         numeric_series: dict[str, list[float]] = {s.name: [] for s in specs}
 
@@ -631,9 +750,10 @@ class OBDClient:
                 samples.append({"t": t_offset, "values": values})
 
             now = time.monotonic()
+            cycle_elapsed = now - loop_start
+            sleep_s = throttle.record_cycle(cycle_elapsed, had_values=bool(values))
             if now >= end:
                 break
-            sleep_s = interval_s - (now - loop_start)
             if sleep_s > 0:
                 time.sleep(min(sleep_s, end - now))
 
@@ -646,10 +766,11 @@ class OBDClient:
         }
         return {
             "duration_seconds": round(time.monotonic() - start, 2),
-            "interval_ms": int(interval_s * 1000),
+            "interval_ms": int(round(throttle.base_interval_s * 1000)),
             "sample_count": len(samples),
             "stats": stats,
             "unknown_pids": unknown,
+            "throttle": throttle.snapshot(),
             "samples": samples,
         }
 
@@ -772,13 +893,18 @@ class OBDClient:
             raise ValueError(f"No valid PIDs resolved from {requested!r}")
 
         window_s = max(5.0, min(300.0, float(window_seconds)))
-        interval_s = max(0.05, min(2.0, float(interval_ms) / 1000.0))
+        throttle = AdaptivePollThrottle(
+            requested_interval_s=float(interval_ms) / 1000.0,
+            pid_count=len(specs),
+        )
+        interval_s = throttle.base_interval_s
         post_stall_s = max(0.1, min(30.0, float(post_stall_seconds)))
 
         with self._watch_lock:
             self._watch_specs = specs
             self._watch_window_s = window_s
             self._watch_interval_s = interval_s
+            self._watch_throttle = throttle
             self._watch_auto_freeze = bool(auto_freeze_on_stall)
             self._watch_post_stall_s = post_stall_s
             self._watch_buffer.clear()
@@ -836,8 +962,13 @@ class OBDClient:
             except Exception as exc:
                 with self._watch_lock:
                     self._watch_last_error = str(exc)
+                    sleep_s = (
+                        self._watch_throttle.record_error()
+                        if self._watch_throttle is not None
+                        else 0.25
+                    )
                 log.warning("Watch loop error: %s", exc)
-                self._watch_stop.wait(0.25)
+                self._watch_stop.wait(sleep_s)
                 continue
 
             now = time.monotonic()
@@ -879,7 +1010,12 @@ class OBDClient:
                         stall_detected_at = None
 
             elapsed = time.monotonic() - loop_start
-            sleep_s = interval_s - elapsed
+            with self._watch_lock:
+                sleep_s = (
+                    self._watch_throttle.record_cycle(elapsed, had_values=bool(values))
+                    if self._watch_throttle is not None
+                    else max(0.0, interval_s - elapsed)
+                )
             if sleep_s > 0:
                 self._watch_stop.wait(sleep_s)
 
@@ -892,11 +1028,11 @@ class OBDClient:
                 if buffered >= 2
                 else 0.0
             )
-            return {
+            status: dict[str, Any] = {
                 "watching": watching,
                 "pids": [s.name for s in self._watch_specs],
                 "window_seconds": self._watch_window_s,
-                "interval_ms": int(self._watch_interval_s * 1000),
+                "interval_ms": int(round(self._watch_interval_s * 1000)),
                 "auto_freeze_on_stall": self._watch_auto_freeze,
                 "buffered_samples": buffered,
                 "buffered_span_seconds": span,
@@ -904,6 +1040,9 @@ class OBDClient:
                 "auto_captured_event_count": len(self._watch_events),
                 "last_error": self._watch_last_error,
             }
+            if self._watch_throttle is not None:
+                status["throttle"] = self._watch_throttle.snapshot()
+            return status
 
     def capture_watch(self, stop_after: bool = False) -> dict[str, Any]:
         with self._watch_lock:
@@ -911,9 +1050,14 @@ class OBDClient:
             specs = list(self._watch_specs)
             interval_s = self._watch_interval_s
             events = list(self._watch_events)
+            throttle_snap = (
+                self._watch_throttle.snapshot() if self._watch_throttle is not None else None
+            )
         result = self._snapshot_buffer(raw_samples, specs, interval_s)
         result["auto_captured_events"] = events
         result["watching"] = self._watch_thread is not None and self._watch_thread.is_alive()
+        if throttle_snap is not None:
+            result["throttle"] = throttle_snap
         if stop_after:
             self.stop_watch()
             result["watching"] = False
@@ -1466,17 +1610,45 @@ class OBDClient:
             "recommended_watch_presets": recommended,
         }
 
+    def _check_stationary_locked(self) -> tuple[bool, str | None]:
+        """Fail-closed stationary check (SPEED == 0 km/h); caller must hold self._io_lock."""
+        speed_resp = parse_isotp(self._send("010D", timeout=2.0))
+        valid_readings = 0
+        for ecu, payload in speed_resp.items():
+            decoded = decode_pid_payload(payload, mode=0x01)
+            if decoded is not None and isinstance(decoded[1], dict) and "kmh" in decoded[1]:
+                valid_readings += 1
+                kmh = decoded[1]["kmh"]
+                if kmh > 0.0:
+                    return (
+                        False,
+                        f"Safety check: vehicle is moving ({kmh} km/h per ECU {ecu}). Stop the vehicle before clearing DTCs.",
+                    )
+        if valid_readings == 0:
+            return (
+                False,
+                "Safety check: could not verify vehicle speed (010D returned no valid reading). Ensure the vehicle is stationary with ignition on before clearing DTCs.",
+            )
+        return (True, None)
+
     def raw_command(self, command: str, allow_write: bool = False) -> dict[str, Any]:
         self.ensure_connected()
         cmd = command.strip().upper()
         if not cmd:
             raise ValueError("Command must not be empty")
-        if not allow_write:
-            blocked = _is_write_command(cmd)
-            if blocked:
+        blocked = _is_write_command(cmd)
+        if blocked is not None:
+            if not allow_write:
                 raise PermissionError(
                     f"Blocked potentially state-changing OBD/UDS service '{blocked}' "
-                    f"in command '{cmd}'. Pass allow_write=True only with explicit confirmation."
+                    f"in command '{cmd}'. Pass allow_write=True only with explicit confirmation "
+                    "and set OBD2_ALLOW_RAW_WRITES=1 in the server environment."
+                )
+            if not env_flag_enabled("OBD2_ALLOW_RAW_WRITES", default=False):
+                raise PermissionError(
+                    f"Server-side safety gate: raw write service '{blocked}' in command '{cmd}' "
+                    "is disabled by default. Set OBD2_ALLOW_RAW_WRITES=1 in the MCP server "
+                    "environment to enable raw write commands."
                 )
         lines = self._send(cmd, timeout=4.0)
         parsed = parse_isotp_all(lines)
@@ -1489,7 +1661,19 @@ class OBDClient:
             },
         }
 
-    def clear_dtcs(self, confirm: bool = False) -> dict[str, Any]:
+    def clear_dtcs(
+        self,
+        confirm: bool = False,
+        pre_clear_backup: Callable[[dict[str, Any]], int | None] | None = None,
+    ) -> dict[str, Any]:
+        if not env_flag_enabled("OBD2_ALLOW_CLEAR_DTCS", default=False):
+            return {
+                "cleared": False,
+                "reason": (
+                    "Server-side safety gate: clearing DTCs (Mode 04) is disabled by default. "
+                    "Set OBD2_ALLOW_CLEAR_DTCS=1 in the MCP server environment to enable obd_clear_dtcs."
+                ),
+            }
         if confirm is not True:
             return {
                 "cleared": False,
@@ -1497,20 +1681,52 @@ class OBDClient:
             }
         self.ensure_connected()
         with self._io_lock:
-            speed_resp = parse_isotp(self._send("010D", timeout=2.0))
-            for ecu, payload in speed_resp.items():
-                decoded = decode_pid_payload(payload, mode=0x01)
-                if decoded is not None and isinstance(decoded[1], dict):
-                    kmh = decoded[1].get("kmh", 0.0)
-                    if kmh > 0.0:
-                        return {
-                            "cleared": False,
-                            "reason": f"Safety check: vehicle is moving ({kmh} km/h per ECU {ecu}). Stop the vehicle before clearing DTCs.",
-                        }
+            ok_stat, reason = self._check_stationary_locked()
+            if not ok_stat:
+                return {"cleared": False, "reason": reason}
+
+        backup_session_id: int | None = None
+        try:
+            dtcs = self.read_dtcs(include_freeze_frame=True)
+            readiness = self.read_monitor_status()
+            backup_summary: dict[str, Any] = {
+                "kind": "pre_clear_backup",
+                "adapter": {"transport": self.transport_name, **self._adapter_info},
+                "readiness": readiness,
+                "dtcs": dtcs,
+            }
+            if self._cached_vin:
+                backup_summary["identity"] = {"cached_vin": self._cached_vin}
+            if pre_clear_backup is not None:
+                backup_session_id = pre_clear_backup(backup_summary)
+        except Exception as exc:
+            return {
+                "cleared": False,
+                "reason": (
+                    f"Safety check: pre-clear DTC backup failed ({exc}); "
+                    "aborting Mode 04 clear to preserve fault evidence."
+                ),
+            }
+
+        with self._io_lock:
+            ok_stat, reason = self._check_stationary_locked()
+            if not ok_stat:
+                return {
+                    "cleared": False,
+                    "reason": reason,
+                    "backup_session_id": backup_session_id,
+                }
             lines = self._send("04", timeout=3.0)
         parsed = parse_isotp(lines)
         ok = any(p and p[0] == 0x44 for p in parsed.values()) or any("OK" in ln.upper() for ln in lines)
         return {
             "cleared": ok,
             "raw_lines": lines,
+            "backup_session_id": backup_session_id,
+            "backup_summary": {
+                "stored_count": len(dtcs.get("stored", [])),
+                "pending_count": len(dtcs.get("pending", [])),
+                "permanent_count": len(dtcs.get("permanent", [])),
+                "has_freeze_frame": bool((dtcs.get("freeze_frame") or {}).get("dtc")),
+            },
         }

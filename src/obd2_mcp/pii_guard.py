@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import os
 from pathlib import Path
 import re
 import subprocess
+from typing import Any
 
 _VIN_TRANSLIT: dict[str, int] = {
     "A": 1, "B": 2, "C": 3, "D": 4, "E": 5, "F": 6, "G": 7, "H": 8,
@@ -256,3 +259,186 @@ def scan_repo(repo_root: Path) -> list[PIIFinding]:
         if full_path.is_file():
             findings.extend(scan_file(full_path, display_path=rel_str))
     return findings
+
+
+_TRUTHY_ENV = frozenset({"1", "true", "yes", "on"})
+_FALSY_ENV = frozenset({"0", "false", "no", "off"})
+_REDACTED_VIN_HEX = "<redacted: VIN payload masked by OBD2_MASK_VIN>"
+
+
+def env_flag_enabled(name: str, default: bool = False) -> bool:
+    """Parse a boolean environment flag using common truthy/falsy tokens."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    norm = raw.strip().lower()
+    if not norm:
+        return default
+    if norm in _TRUTHY_ENV:
+        return True
+    if norm in _FALSY_ENV:
+        return False
+    return default
+
+
+def is_vin_masking_enabled() -> bool:
+    """Return True when runtime VIN masking at the MCP boundary is active (default: True)."""
+    return env_flag_enabled("OBD2_MASK_VIN", default=True)
+
+
+def mask_vin(vin: str) -> str:
+    """Mask check digit and production serial of a VIN while preserving WMI/VDS/year/plant."""
+    v = vin.strip().upper()
+    if not v or "*" in v:
+        return v
+    if len(v) == 17 and all(ch in _VIN_TRANSLIT for ch in v):
+        return f"{v[:8]}*{v[9:11]}******"
+    if len(v) >= 12:
+        return v[:8] + "*" * (len(v) - 8)
+    return v
+
+
+def vin_fingerprint(vin: str) -> str:
+    """Return a short deterministic SHA-256 fingerprint for correlating sessions locally."""
+    digest = hashlib.sha256(vin.strip().upper().encode("utf-8")).hexdigest()[:12]
+    return f"sha256:{digest}"
+
+
+def _extract_vin_from_hex_payload(hex_str: str) -> str | None:
+    """Return decoded 17-char VIN from a 49 02 or 62 F1 90 hex string, '' if VIN payload else None."""
+    tokens = hex_str.strip().split()
+    if not tokens:
+        return None
+    try:
+        raw = bytes(int(t, 16) for t in tokens)
+    except ValueError:
+        return None
+    body: bytes | None = None
+    if len(raw) >= 2 and raw[0] == 0x49 and raw[1] == 0x02:
+        # Mode 09 PID 02: normally 49 02 01 <17 ASCII bytes>
+        body = raw[3:] if len(raw) >= 20 else raw[2:]
+    elif len(raw) >= 3 and raw[0] == 0x62 and raw[1] == 0xF1 and raw[2] == 0x90:
+        body = raw[3:]
+    else:
+        return None
+    decoded = "".join(chr(b) for b in body if 32 <= b < 127).strip().upper()
+    return decoded if len(decoded) == 17 else ""
+
+
+def _collect_known_vins(obj: Any, out: set[str]) -> None:
+    if isinstance(obj, dict):
+        vin_val = obj.get("vin")
+        if isinstance(vin_val, str):
+            norm = vin_val.strip().upper()
+            if len(norm) == 17 and "*" not in norm and all(ch in _VIN_TRANSLIT for ch in norm):
+                out.add(norm)
+        for v in obj.values():
+            _collect_known_vins(v, out)
+    elif isinstance(obj, (list, tuple)):
+        for item in obj:
+            _collect_known_vins(item, out)
+
+
+def _redact_string(text: str, known: set[str]) -> str:
+    if not text:
+        return text
+    result = text
+    for v in known:
+        if v.lower() in result.lower():
+            result = re.sub(re.escape(v), mask_vin(v), result, flags=re.IGNORECASE)
+
+    def _replace_match(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        if is_likely_real_vin(tok):
+            return mask_vin(tok)
+        return tok
+
+    return _ASCII_VIN_RE.sub(_replace_match, result)
+
+
+def _redact_recursive(obj: Any, known: set[str]) -> Any:
+    if isinstance(obj, str):
+        return _redact_string(obj, known)
+    if isinstance(obj, list):
+        return [_redact_recursive(item, known) for item in obj]
+    if isinstance(obj, tuple):
+        return tuple(_redact_recursive(item, known) for item in obj)
+    if not isinstance(obj, dict):
+        return obj
+
+    out: dict[str, Any] = {}
+    raw_vin_str: str | None = None
+    decoded_hex_vin: str | None = None
+    saw_vin_hex = False
+
+    # First handle raw_command shape: {"command": ..., "parsed_by_ecu": ..., "raw_lines": ...}
+    is_raw_cmd = (
+        "command" in obj and "parsed_by_ecu" in obj and "raw_lines" in obj
+        and isinstance(obj.get("parsed_by_ecu"), dict)
+    )
+    compact_cmd = (
+        str(obj.get("command", "")).strip().upper().replace(" ", "")
+        if is_raw_cmd
+        else ""
+    )
+    cmd_is_vin = compact_cmd.startswith("0902") or compact_cmd.startswith("22F190")
+
+    for k, v in obj.items():
+        if k == "vin" and isinstance(v, str) and v.strip() and "*" not in v:
+            raw_vin_str = v.strip().upper()
+            out[k] = mask_vin(raw_vin_str)
+            continue
+        if k == "raw_hex" and isinstance(v, str):
+            ext = _extract_vin_from_hex_payload(v)
+            if ext is not None:
+                saw_vin_hex = True
+                if len(ext) == 17:
+                    decoded_hex_vin = ext
+                out[k] = _REDACTED_VIN_HEX
+                continue
+        if is_raw_cmd and k == "parsed_by_ecu" and isinstance(v, dict):
+            new_parsed: dict[str, Any] = {}
+            for ecu_id, msgs in v.items():
+                if isinstance(msgs, list):
+                    redacted_msgs: list[Any] = []
+                    for msg in msgs:
+                        if isinstance(msg, str):
+                            ext = _extract_vin_from_hex_payload(msg)
+                            if ext is not None or cmd_is_vin:
+                                saw_vin_hex = True
+                                if ext and len(ext) == 17 and not decoded_hex_vin:
+                                    decoded_hex_vin = ext
+                                redacted_msgs.append(_REDACTED_VIN_HEX)
+                                continue
+                        redacted_msgs.append(_redact_recursive(msg, known))
+                    new_parsed[ecu_id] = redacted_msgs
+                else:
+                    new_parsed[ecu_id] = _redact_recursive(msgs, known)
+            out[k] = new_parsed
+            continue
+        out[k] = _redact_recursive(v, known)
+
+    if is_raw_cmd and (cmd_is_vin or saw_vin_hex):
+        out["raw_lines"] = [_REDACTED_VIN_HEX]
+        out["vin_masked"] = True
+        if decoded_hex_vin:
+            out.setdefault("vin", mask_vin(decoded_hex_vin))
+            out.setdefault("vin_fingerprint", vin_fingerprint(decoded_hex_vin))
+    elif saw_vin_hex:
+        out["vin_masked"] = True
+        if decoded_hex_vin:
+            out.setdefault("vin", mask_vin(decoded_hex_vin))
+            out.setdefault("vin_fingerprint", vin_fingerprint(decoded_hex_vin))
+
+    if raw_vin_str is not None:
+        out.setdefault("vin_fingerprint", vin_fingerprint(raw_vin_str))
+        out["vin_masked"] = True
+
+    return out
+
+
+def redact_vin_payload(obj: Any, *, known_vins: set[str] | None = None) -> Any:
+    """Return a non-mutated copy of an MCP response payload with VINs and VIN hex redacted."""
+    known: set[str] = {v.strip().upper() for v in (known_vins or set()) if isinstance(v, str) and v.strip()}
+    _collect_known_vins(obj, known)
+    return _redact_recursive(obj, known)

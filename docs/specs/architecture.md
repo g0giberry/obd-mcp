@@ -36,6 +36,19 @@ All transports implement `BaseTransport`: `connect()`, `disconnect()`, `is_conne
 - When `auto_freeze_on_stall=True` and `RPM` is polled: once `RPM >= 300`, a subsequent drop to `RPM < 150` starts a `post_stall_seconds` (default 3.0s) tail timer, freezes a full copy of the window into `_watch_events` (max 10), and resets so subsequent stalls are also captured.
 - `disconnect()` always calls `stop_watch()` before closing the transport.
 
+### Adaptive Polling Throttle (Bus-Load Guard)
+`record_trace()` and `_watch_loop()` enforce an `AdaptivePollThrottle` to prevent tight polling loops from saturating older CAN/K-line buses or overwhelming slow ELM327 clones:
+- **Per-PID floor:** Clamps base polling interval to at least `min(1.0, max(0.05, 0.02 * pid_count))` seconds by default. Setting `OBD2_MIN_POLL_INTERVAL_MS` explicitly overrides that floor (clamped to `10–2000ms`), allowing slower floors for fragile adapters or lower floors for high-speed USB/SocketCAN buses.
+- **Latency & error backoff:** If a poll cycle exceeds 85% of the effective interval, backs off by `max(effective * 1.5, elapsed * 1.35)` with a minimum inter-cycle breather (`20ms`). Empty/error cycles apply exponential backoff (`0.25s` → capped at `max_interval_s`).
+- **Recovery:** Transient error/key-off backoff snaps immediately back to the last healthy cadence on the first fast healthy response (`max(last_healthy, elapsed * 1.35)`). Sustained latency overruns continue recovering gradually, stepping down by 15% after 5 consecutive healthy cycles (`<= 65%` of effective interval).
+- **Telemetry:** `record_trace()`, `watch_status()`, and `capture_watch()` expose a `"throttle"` summary (`requested_interval_ms`, `base_interval_ms`, `effective_interval_ms`, `floor_clamped`, `throttled`, `throttle_events`, `overrun_count`, `consecutive_errors`, `max_cycle_ms`).
+
+## Server-Side Safety Gates & Privacy
+- **Write-service prefix blocklist:** `_WRITE_SERVICE_PREFIXES` in `src/obd2_mcp/elm327.py` includes `"10"` (`DiagnosticSessionControl`) alongside `04`, `11`, `14`, `27`, `28`, `2E`, `2F`, `30`, `31`, `34`, `36`, `37`, `3B`, `3D`, `85`, and `B8`.
+- **Dual-gated raw writes (`obd_raw_command`):** State-changing services require **both** `allow_write=True` on the tool call **and** `OBD2_ALLOW_RAW_WRITES=1` in the MCP server environment (disabled by default).
+- **Dual-gated DTC clearing (`obd_clear_dtcs`):** Mode `04` requires **both** `confirm=True` **and** `OBD2_ALLOW_CLEAR_DTCS=1` in the server environment (disabled by default). Before sending `04`, the server performs a **fail-closed** `SPEED` (`010D`) check (rejects moving vehicles and unreadable speed responses), automatically captures and persists a **pre-clear DTC/freeze-frame/readiness SQLite backup snapshot** (`backup_session_id`), and re-verifies stationary speed before clearing.
+- **Runtime VIN masking (`OBD2_MASK_VIN`):** Enabled by default (`1`) at the MCP output boundary; see [`docs/specs/privacy-and-pii-guard-spec.md`](privacy-and-pii-guard-spec.md).
+
 ## SQLite Storage (`storage.py`)
 Default path: `~/.local/share/obd2-mcp/history.db` (override via `OBD2_DB_PATH`).
 - `sessions(id, kind, label, vin, transport, created_at, summary_json)`
