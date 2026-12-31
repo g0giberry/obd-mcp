@@ -1,0 +1,234 @@
+{
+  "$schema": "../schema.json",
+  "id": "chrysler-200-2012-3.6l-pentastar",
+  "schema_version": "1.0",
+  "make": "Chrysler",
+  "model": "200",
+  "years": [2011, 2012, 2013, 2014],
+  "engine": "3.6L Pentastar V6 (ERB)",
+  "platform": "JS (NGC4/GPEC2)",
+  "notes": "Baseline captured live from 2012 Chrysler 200 (VIN 1C3CCBBG0CN301809, Cal ID 68068449AD) over Veepeak OBDCheck VP11.",
+  "match": {
+    "vin_prefixes": ["1C3CCBBG", "1C3CCBCG"],
+    "cal_ids": ["68068449AD"],
+    "ecu_names": ["PCM-PowertrainCtrl", "PCM -PowertrainCtrl"],
+    "protocols": ["ISO 15765-4 (CAN 11/500)"]
+  },
+  "ecus": {
+    "pcm": {
+      "tx_header": "7E0",
+      "rx_header": "7E8",
+      "protocol": "kwp2000_can",
+      "extended_session_cmd": "10 92",
+      "default_session_cmd": "10 81",
+      "tester_present_cmd": "3E",
+      "enhanced_dtc_cmd": "18 00 FF 00",
+      "notes": "Service 19 returned NRC 7F 19 11; KWP2000 Service 18 00 FF 00 returned stored DTC status cleanly."
+    },
+    "tcm": {
+      "tx_header": "7E1",
+      "rx_header": "7E9",
+      "protocol": "kwp2000_can",
+      "notes": "No response on 18 00 FF 00 over HS-CAN; likely integrated with PCM or on secondary bus."
+    }
+  },
+  "dtc_overrides": {
+    "P0420": {
+      "description": "Catalyst System Efficiency Below Threshold (Bank 1)",
+      "common_causes": [
+        "Aging Bank 1 catalytic converter",
+        "Slow/biased downstream O2 sensor (B1S2)",
+        "Minor exhaust leak upstream of B1S2"
+      ],
+      "diagnostic_steps": [
+        "Compare Mode 06 MID 0x21 (Bank 1) vs MID 0x22 (Bank 2)",
+        "Record O2_B1S1/O2_B1S2 vs O2_B2S1/O2_B2S2 waveform trace at steady warm RPM"
+      ]
+    },
+    "P0456": {
+      "description": "Evaporative Emission System Leak Detected (Very Small Leak)",
+      "common_causes": [
+        "Worn gas cap seal",
+        "Failed ESIM (Evaporative System Integrity Module) switch",
+        "Cracked EVAP purge/vapor hose"
+      ]
+    },
+    "P0441": {
+      "description": "Evaporative Emission System Incorrect Purge Flow",
+      "common_causes": [
+        "Sticking/failed proportional EVAP purge solenoid",
+        "Restricted charcoal canister fresh-air vent"
+      ]
+    },
+    "P0300": {
+      "description": "Random/Multiple Cylinder Misfire Detected",
+      "common_causes": [
+        "Vacuum leak at upper intake plenum gaskets",
+        "Ignition coil/spark plug wear",
+        "Pentastar 3.6L left-head valve wear (early 2011-2013)"
+      ]
+    },
+    "P0302": {
+      "description": "Cylinder 2 Misfire Detected (Bank 2 / left head on 3.6L)",
+      "common_causes": [
+        "Ignition coil or spark plug",
+        "Early Pentastar 3.6L left-head exhaust valve guide wear"
+      ]
+    },
+    "P0304": {
+      "description": "Cylinder 4 Misfire Detected (Bank 2 / left head on 3.6L)",
+      "common_causes": [
+        "Ignition coil or spark plug",
+        "Early Pentastar 3.6L left-head exhaust valve guide wear"
+      ]
+    },
+    "P0306": {
+      "description": "Cylinder 6 Misfire Detected (Bank 2 / left head on 3.6L)",
+      "common_causes": [
+        "Ignition coil or spark plug",
+        "Early Pentastar 3.6L left-head exhaust valve guide wear"
+      ]
+    }
+  },
+  "watch_presets": {
+    "idle_stall_evap": {
+      "description": "30s rolling watch tuned for hot-idle and post-refueling stalls.",
+      "pids": ["RPM", "O2_B1S1", "STFT_B1", "EVAP_PURGE", "MODULE_VOLTAGE", "RELATIVE_THROTTLE"],
+      "window_seconds": 30,
+      "interval_ms": 200,
+      "auto_freeze_on_stall": true
+    },
+    "evap_tank_vacuum": {
+      "description": "Track EVAP purge duty cycle vs tank vacuum and fuel trims.",
+      "pids": ["RPM", "EVAP_PURGE", "EVAP_VAPOR_PRESSURE", "STFT_B1", "STFT_B2", "INTAKE_MAP"],
+      "window_seconds": 45,
+      "interval_ms": 250,
+      "auto_freeze_on_stall": true
+    },
+    "o2_cat_bank_compare": {
+      "description": "Compare upstream and downstream O2 switching across Bank 1 and Bank 2.",
+      "pids": ["O2_B1S1", "O2_B1S2", "O2_B2S1", "O2_B2S2", "RPM"],
+      "window_seconds": 30,
+      "interval_ms": 250,
+      "auto_freeze_on_stall": false
+    }
+  },
+  "enhanced_pids": [
+    {
+      "id": "desired_idle_rpm",
+      "name": "Desired Idle RPM",
+      "ecu": "pcm",
+      "command": "TBD",
+      "unit": "rpm",
+      "status": "planned",
+      "notes": "Placeholder until verified via read-only Mode 21/22 probing on 68068449AD."
+    },
+    {
+      "id": "transmission_fluid_temp",
+      "name": "Transmission Fluid Temperature",
+      "ecu": "pcm",
+      "command": "TBD",
+      "unit": "C",
+      "status": "planned",
+      "notes": "Placeholder until verified via community OBDb signalset or live probe."
+    },
+    {
+      "id": "engine_oil_pressure",
+      "name": "Engine Oil Pressure",
+      "ecu": "pcm",
+      "command": "TBD",
+      "unit": "kPa",
+      "status": "planned",
+      "notes": "Placeholder until verified on hardware."
+    }
+  ],
+  "actuators": [
+    {
+      "id": "evap_purge_solenoid",
+      "name": "EVAP Purge Solenoid Duty Cycle",
+      "ecu": "pcm",
+      "session_cmd": "10 92",
+      "engine_state": "running_idle",
+      "max_duration_s": 10,
+      "min_value": 0,
+      "max_value": 60,
+      "unit": "%",
+      "status": "planned",
+      "notes": "Service 30 control ID not yet verified for 68068449AD. Must remain planned until confirmed."
+    },
+    {
+      "id": "cooling_fan_low",
+      "name": "Radiator Cooling Fan (Low Speed)",
+      "ecu": "pcm",
+      "session_cmd": "10 92",
+      "engine_state": "any_stationary",
+      "max_duration_s": 10,
+      "status": "planned",
+      "notes": "Service 30 control ID not yet verified for 68068449AD."
+    },
+    {
+      "id": "target_idle_rpm",
+      "name": "Target Idle RPM Step Test",
+      "ecu": "pcm",
+      "session_cmd": "10 92",
+      "engine_state": "running_idle",
+      "max_duration_s": 15,
+      "min_value": 600,
+      "max_value": 2000,
+      "unit": "rpm",
+      "status": "planned",
+      "notes": "Park-only idle step test for repeatable throttle recovery diagnostics."
+    },
+    {
+      "id": "koeo_throttle_sweep",
+      "name": "KOEO Throttle Body Sweep",
+      "ecu": "pcm",
+      "session_cmd": "10 92",
+      "engine_state": "koeo_only",
+      "max_duration_s": 8,
+      "min_value": 0,
+      "max_value": 100,
+      "unit": "%",
+      "status": "planned",
+      "notes": "Strictly Key-On Engine-Off (RPM == 0) butterfly tracking check."
+    }
+  ],
+  "known_issues": [
+    {
+      "symptom": "Intermittent hot-idle stall or stall right after refueling (often zero DTCs)",
+      "suspects": [
+        "EVAP Purge Valve (Vapor Canister Purge Solenoid) sticking open",
+        "Dirty/carboned Electronic Throttle Body butterfly edge",
+        "TIPM soldered internal fuel pump relay overheating/dropping out",
+        "Heat-sensitive Crankshaft Position (CKP) sensor"
+      ],
+      "checks": [
+        "Unplug EVAP purge valve engine-off and verify it holds airtight (blow test)",
+        "Inspect EVAP vapor pressure (PID 0x32) and STFT spikes when purge drops to 0%",
+        "Clean throttle body butterfly and bore if idle sits near ~1.6% and undershoots",
+        "Use a plug-and-play TIPM fuel pump relay bypass cable to isolate internal relay faults"
+      ]
+    },
+    {
+      "symptom": "Bank 2 misfires (P0302/P0304/P0306) on early 2011-2013 3.6L",
+      "suspects": [
+        "Left cylinder head exhaust valve guide wear",
+        "Ignition coil / spark plug"
+      ],
+      "checks": [
+        "Inspect Mode 06 per-cylinder misfire counters (MIDs 0xA2-0xA7)"
+      ]
+    },
+    {
+      "symptom": "P0420 Bank 1 catalyst efficiency code",
+      "suspects": [
+        "Aging Bank 1 catalytic converter",
+        "Downstream O2 sensor (B1S2) bias"
+      ],
+      "checks": [
+        "Compare Mode 06 MID 0x21 vs MID 0x22",
+        "Run o2_cat_bank_compare watch preset at steady warm RPM"
+      ]
+    }
+  ]
+}

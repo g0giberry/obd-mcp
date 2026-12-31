@@ -1,0 +1,41 @@
+{
+  "$schema": "./schema.json",
+  "id": "example-make-model-year-engine",
+  "schema_version": "1.0",
+  "make": "ExampleMake",
+  "model": "ExampleModel",
+  "years": { "min": 2010, "max": 2015 },
+  "engine": "2.0L I4",
+  "platform": "Example Platform",
+  "notes": "Copy this template to profiles/<make>/<year>-<make>-<model>.json or ~/.config/obd2-mcp/profiles/.",
+  "match": {
+    "vin_prefixes": ["1EXAMP"],
+    "cal_ids": [],
+    "ecu_names": ["ECM-EngineControl"],
+    "protocols": ["ISO 15765-4 (CAN 11/500)"]
+  },
+  "ecus": {
+    "pcm": {
+      "tx_header": "7E0",
+      "rx_header": "7E8",
+      "protocol": "uds_can",
+      "extended_session_cmd": "10 03",
+      "default_session_cmd": "10 01",
+      "tester_present_cmd": "3E 00",
+      "enhanced_dtc_cmd": "19 02 FF"
+    }
+  },
+  "dtc_overrides": {},
+  "watch_presets": {
+    "idle_stall_baseline": {
+      "description": "General rolling watch preset for intermittent idle stalls.",
+      "pids": ["RPM", "O2_B1S1", "STFT_B1", "MODULE_VOLTAGE", "RELATIVE_THROTTLE"],
+      "window_seconds": 30,
+      "interval_ms": 200,
+      "auto_freeze_on_stall": true
+    }
+  },
+  "enhanced_pids": [],
+  "actuators": [],
+  "known_issues": []
+}

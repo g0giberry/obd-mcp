@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.DS_Store
+bin/rfcomm-bridge
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite*
+.env
