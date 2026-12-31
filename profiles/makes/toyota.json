@@ -1,0 +1,35 @@
+{
+  "$schema": "../schema.json",
+  "id": "make-toyota",
+  "schema_version": "1.0",
+  "kind": "make",
+  "make": "Toyota",
+  "traits": ["trait-can-11bit", "trait-uds-can", "trait-wideband-af"],
+  "notes": "Starter make pack for CAN-era Toyota / Lexus / Scion vehicles.",
+  "match": {
+    "vin_prefixes": ["JT2", "JT3", "JT4", "JTD", "JTE", "JTH", "JTM", "JTN", "2T1", "2T2", "4T1", "4T3", "5TD", "5TF"],
+    "protocols": ["ISO 15765-4 (CAN 11/500)"]
+  },
+  "ecus": {
+    "ecm": {
+      "tx_header": "7E0",
+      "rx_header": "7E8",
+      "protocol": "uds_can",
+      "extended_session_cmd": "10 03",
+      "default_session_cmd": "10 01",
+      "tester_present_cmd": "3E 00",
+      "enhanced_dtc_cmd": "19 02 FF",
+      "enhanced_pid_dialect": "mode22",
+      "probe_commands": ["19 02 FF", "21 00", "22 F1 90"]
+    }
+  },
+  "watch_presets": {
+    "idle_stall_baseline": {
+      "description": "General rolling watch preset for Toyota/Lexus wideband A/F idle diagnosis.",
+      "pids": ["RPM", "AF_B1S1", "STFT_B1", "LTFT_B1", "MAF", "MODULE_VOLTAGE"],
+      "window_seconds": 30,
+      "interval_ms": 200,
+      "auto_freeze_on_stall": true
+    }
+  }
+}

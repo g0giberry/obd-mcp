@@ -16,12 +16,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+ble = [
+    "bleak>=0.22",
+]
 dev = [
     "pytest>=8.0",
 ]
 
 [project.scripts]
 obd2-mcp = "obd2_mcp.server:main"
+obd2-import-obdb = "obd2_mcp.obdb_importer:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/obd2_mcp"]

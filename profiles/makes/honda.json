@@ -1,0 +1,40 @@
+{
+  "$schema": "../schema.json",
+  "id": "make-honda",
+  "schema_version": "1.0",
+  "kind": "make",
+  "make": "Honda",
+  "traits": ["trait-can-29bit", "trait-uds-can", "trait-wideband-af"],
+  "notes": "Starter make pack for 29-bit CAN Honda / Acura vehicles.",
+  "match": {
+    "vin_prefixes": ["19X", "19U", "1HG", "2HG", "2HK", "2HJ", "5FN", "5J6", "JHM", "SHH"],
+    "protocols": ["ISO 15765-4 (CAN 29/500)"]
+  },
+  "ecus": {
+    "ecm": {
+      "tx_header": "18DA10F1",
+      "rx_header": "18DAF110",
+      "protocol": "uds_29bit",
+      "extended_session_cmd": "10 03",
+      "default_session_cmd": "10 01",
+      "tester_present_cmd": "3E 00",
+      "enhanced_dtc_cmd": "19 02 FF",
+      "enhanced_pid_dialect": "mode22",
+      "probe_commands": ["19 02 FF", "22 F1 90"]
+    },
+    "tcm": {
+      "tx_header": "18DA18F1",
+      "rx_header": "18DAF118",
+      "protocol": "uds_29bit"
+    }
+  },
+  "watch_presets": {
+    "idle_stall_baseline": {
+      "description": "General rolling watch preset for Honda/Acura wideband A/F idle diagnosis.",
+      "pids": ["RPM", "AF_B1S1", "STFT_B1", "LTFT_B1", "MAF", "MODULE_VOLTAGE"],
+      "window_seconds": 30,
+      "interval_ms": 200,
+      "auto_freeze_on_stall": true
+    }
+  }
+}

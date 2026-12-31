@@ -2,6 +2,8 @@
   "$schema": "../schema.json",
   "id": "chrysler-200-2012-3.6l-pentastar",
   "schema_version": "1.0",
+  "kind": "vehicle",
+  "extends": "make-chrysler",
   "make": "Chrysler",
   "model": "200",
   "years": [2011, 2012, 2013, 2014],

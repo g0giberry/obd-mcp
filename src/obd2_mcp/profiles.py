@@ -1,7 +1,8 @@
-"""Declarative JSON vehicle profile loader, validator, and matcher."""
+"""Declarative JSON vehicle profile loader, inheritance resolver, validator, and matcher."""
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -11,12 +12,17 @@ from typing import Any
 
 import jsonschema
 
+from .pids import resolve_pid
+
 log = logging.getLogger(__name__)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PROFILES_DIR = _REPO_ROOT / "profiles"
 DEFAULT_USER_PROFILES_DIR = Path.home() / ".config" / "obd2-mcp" / "profiles"
 DEFAULT_SCHEMA_PATH = DEFAULT_PROFILES_DIR / "schema.json"
+
+_MAX_EXTENDS_DEPTH = 3
+_SAFE_SLUG_RE = re.compile(r"[^a-z0-9._-]+")
 
 
 def _load_schema(schema_path: Path | None = None) -> dict[str, Any]:
@@ -36,8 +42,160 @@ def _iter_profile_files(directory: Path) -> list[Path]:
     return out
 
 
+def _profile_kind(prof: dict[str, Any]) -> str:
+    return str(prof.get("kind") or "vehicle")
+
+
+def _dedupe_str_list(items: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _merge_keyed_list(
+    base: list[dict[str, Any]],
+    overlay: list[dict[str, Any]],
+    key: str = "id",
+) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    index_by_key: dict[str, int] = {}
+    for item in base:
+        item_copy = copy.deepcopy(item)
+        item_key = item_copy.get(key)
+        if item_key is not None:
+            index_by_key[str(item_key)] = len(merged)
+        merged.append(item_copy)
+    for item in overlay:
+        item_copy = copy.deepcopy(item)
+        item_key = item_copy.get(key)
+        if item_key is not None and str(item_key) in index_by_key:
+            merged[index_by_key[str(item_key)]] = item_copy
+        else:
+            if item_key is not None:
+                index_by_key[str(item_key)] = len(merged)
+            merged.append(item_copy)
+    return merged
+
+
+def _merge_known_issues(
+    base: list[dict[str, Any]],
+    overlay: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Prepend overlay issues, then include base issues not duplicated by symptom."""
+    out: list[dict[str, Any]] = []
+    seen_symptoms: set[str] = set()
+    for item in (*overlay, *base):
+        symptom = str(item.get("symptom", "")).strip()
+        if symptom and symptom in seen_symptoms:
+            continue
+        if symptom:
+            seen_symptoms.add(symptom)
+        out.append(copy.deepcopy(item))
+    return out
+
+
+def _merge_quirks(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
+    out = copy.deepcopy(base)
+    base_notes = list(base.get("notes") or [])
+    overlay_notes = list(overlay.get("notes") or [])
+    for k, v in overlay.items():
+        if k == "notes":
+            continue
+        out[k] = copy.deepcopy(v)
+    combined_notes = _dedupe_str_list(base_notes + overlay_notes)
+    if combined_notes:
+        out["notes"] = combined_notes
+    return out
+
+
+def _merge_dict_of_dicts(
+    base: dict[str, dict[str, Any]],
+    overlay: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    out = copy.deepcopy(base)
+    for k, v in overlay.items():
+        if k in out and isinstance(out[k], dict) and isinstance(v, dict):
+            out[k] = {**out[k], **copy.deepcopy(v)}
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def _merge_profiles(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
+    """Merge overlay profile on top of base profile (traits -> parent -> child).
+
+    Note: ``match`` rules are intentionally NOT inherited from base profiles so
+    child vehicle profiles never accidentally inherit broad WMI prefixes.
+    """
+    out = copy.deepcopy(base)
+    for scalar in (
+        "$schema",
+        "id",
+        "schema_version",
+        "kind",
+        "extends",
+        "traits",
+        "make",
+        "model",
+        "years",
+        "engine",
+        "platform",
+        "notes",
+    ):
+        if scalar in overlay:
+            out[scalar] = copy.deepcopy(overlay[scalar])
+
+    if "quirks" in overlay:
+        out["quirks"] = _merge_quirks(out.get("quirks") or {}, overlay["quirks"])
+
+    for dict_field in ("ecus", "dtc_overrides", "watch_presets"):
+        if dict_field in overlay:
+            out[dict_field] = _merge_dict_of_dicts(
+                out.get(dict_field) or {},
+                overlay[dict_field],
+            )
+
+    for list_field in ("enhanced_pids", "actuators"):
+        if list_field in overlay:
+            out[list_field] = _merge_keyed_list(
+                out.get(list_field) or [],
+                overlay[list_field],
+                key="id",
+            )
+
+    if "known_issues" in overlay:
+        out["known_issues"] = _merge_known_issues(
+            out.get("known_issues") or [],
+            overlay["known_issues"],
+        )
+
+    # Always keep only overlay's match block (never inherit parent match rules)
+    if "match" in overlay:
+        out["match"] = copy.deepcopy(overlay["match"])
+    else:
+        out.pop("match", None)
+
+    return out
+
+
+def _sanitize_filename(filename: str) -> str:
+    raw = filename.strip()
+    if not raw or "/" in raw or "\\" in raw or ".." in raw:
+        raise ValueError(f"Invalid profile filename: {filename!r}")
+    if not raw.endswith(".json"):
+        raw = f"{raw}.json"
+    stem = _SAFE_SLUG_RE.sub("-", raw[:-5].lower()).strip("-.")
+    if not stem:
+        raise ValueError(f"Invalid profile filename: {filename!r}")
+    return f"{stem}.json"
+
+
 class ProfileRegistry:
-    """Loads, validates, and matches vehicle profiles from repo + user override dirs."""
+    """Loads, validates, resolves inheritance, saves, and matches vehicle profiles."""
 
     def __init__(
         self,
@@ -56,13 +214,17 @@ class ProfileRegistry:
 
         self._schema = _load_schema(Path(schema_path) if schema_path else None)
         self._validator = jsonschema.Draft202012Validator(self._schema)
+        self._raw_profiles: dict[str, dict[str, Any]] = {}
         self._profiles: dict[str, dict[str, Any]] = {}
         self._sources: dict[str, str] = {}
+        self._chains: dict[str, list[str]] = {}
         self.reload()
 
     def reload(self) -> None:
+        self._raw_profiles = {}
         self._profiles = {}
         self._sources = {}
+        self._chains = {}
         for directory in (self._base_dir, self._user_dir):
             if directory is None or not directory.exists():
                 continue
@@ -73,8 +235,73 @@ class ProfileRegistry:
                     log.warning("Skipping invalid profile %s: %s", path, exc)
                     continue
                 pid = data["id"]
-                self._profiles[pid] = data
+                self._raw_profiles[pid] = data
                 self._sources[pid] = str(path)
+
+        for pid in list(self._raw_profiles.keys()):
+            try:
+                resolved, chain = self._resolve_profile(pid, stack=())
+            except Exception as exc:
+                log.warning("Skipping profile %s (resolution error): %s", pid, exc)
+                continue
+            self._profiles[pid] = resolved
+            self._chains[pid] = chain
+
+    def _resolve_profile(
+        self,
+        profile_id: str,
+        stack: tuple[str, ...],
+        depth: int = 0,
+    ) -> tuple[dict[str, Any], list[str]]:
+        if profile_id in stack:
+            cycle = " -> ".join((*stack, profile_id))
+            raise ValueError(f"Profile inheritance cycle detected: {cycle}")
+        if depth > _MAX_EXTENDS_DEPTH:
+            raise ValueError(
+                f"Profile inheritance depth exceeded ({_MAX_EXTENDS_DEPTH}) at {profile_id!r}"
+            )
+        raw = self._raw_profiles.get(profile_id)
+        if raw is None:
+            raise ValueError(f"Referenced profile {profile_id!r} not found")
+
+        new_stack = (*stack, profile_id)
+        merged: dict[str, Any] = {}
+        chain: list[str] = []
+
+        parent_id = raw.get("extends")
+        if parent_id:
+            parent_resolved, parent_chain = self._resolve_profile(
+                parent_id,
+                stack=new_stack,
+                depth=depth + 1,
+            )
+            merged = parent_resolved
+            chain.extend(parent_chain)
+
+        for trait_id in raw.get("traits") or []:
+            trait_resolved, trait_chain = self._resolve_profile(
+                trait_id,
+                stack=new_stack,
+                depth=depth + 1,
+            )
+            merged = _merge_profiles(merged, trait_resolved)
+            for cid in trait_chain:
+                if cid not in chain:
+                    chain.append(cid)
+
+        merged = _merge_profiles(merged, raw) if merged else copy.deepcopy(raw)
+        if profile_id not in chain:
+            chain.append(profile_id)
+
+        # On non-trait profiles, drop any headerless ECU template stubs inherited from traits.
+        if _profile_kind(merged) != "trait" and isinstance(merged.get("ecus"), dict):
+            cleaned_ecus: dict[str, dict[str, Any]] = {}
+            for ecu_key, ecu_cfg in merged["ecus"].items():
+                if ecu_cfg.get("tx_header") and ecu_cfg.get("rx_header"):
+                    cleaned_ecus[ecu_key] = ecu_cfg
+            merged["ecus"] = cleaned_ecus
+
+        return merged, chain
 
     def load_and_validate(self, path: Path) -> dict[str, Any]:
         with path.open("r", encoding="utf-8") as fh:
@@ -85,18 +312,30 @@ class ProfileRegistry:
     def validate_dict(self, data: dict[str, Any]) -> None:
         self._validator.validate(data)
 
-    def list_profiles(self) -> list[dict[str, Any]]:
+    def list_profiles(self, include_traits: bool = False) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         for pid, prof in sorted(self._profiles.items()):
+            kind = _profile_kind(prof)
+            if kind == "trait" and not include_traits:
+                continue
+            verified_count = sum(
+                1
+                for ep in (prof.get("enhanced_pids") or [])
+                if ep.get("status") == "verified"
+            )
             items.append({
                 "id": pid,
-                "make": prof["make"],
-                "model": prof["model"],
-                "years": prof["years"],
+                "kind": kind,
+                "extends": self._raw_profiles.get(pid, {}).get("extends"),
+                "traits": self._raw_profiles.get(pid, {}).get("traits") or [],
+                "make": prof.get("make"),
+                "model": prof.get("model"),
+                "years": prof.get("years"),
                 "engine": prof.get("engine"),
                 "platform": prof.get("platform"),
-                "watch_presets": list(prof.get("watch_presets", {}).keys()),
-                "ecu_keys": list(prof.get("ecus", {}).keys()),
+                "watch_presets": list((prof.get("watch_presets") or {}).keys()),
+                "ecu_keys": list((prof.get("ecus") or {}).keys()),
+                "verified_enhanced_pids": verified_count,
                 "source": self._sources.get(pid),
             })
         return items
@@ -105,7 +344,11 @@ class ProfileRegistry:
         prof = self._profiles.get(profile_id)
         if prof is None:
             return None
-        return {**prof, "_source": self._sources.get(profile_id)}
+        return {
+            **copy.deepcopy(prof),
+            "_source": self._sources.get(profile_id),
+            "_inheritance_chain": list(self._chains.get(profile_id, [profile_id])),
+        }
 
     def match_vehicle(
         self,
@@ -113,7 +356,11 @@ class ProfileRegistry:
         cal_id: str | None = None,
         ecu_name: str | None = None,
     ) -> dict[str, Any] | None:
-        """Return the best matching profile using precedence: cal_id > vin_prefix/regex > ecu_name."""
+        """Return the best matching profile using precedence: cal_id > vin_prefix/regex > ecu_name.
+
+        Traits are never matched directly. When a make pack and a vehicle profile
+        both match, the vehicle profile receives a +5 specificity bonus.
+        """
         vin_u = vin.strip().upper() if vin else ""
         cal_u = cal_id.strip().upper() if cal_id else ""
         ecu_u = ecu_name.strip().upper() if ecu_name else ""
@@ -121,6 +368,9 @@ class ProfileRegistry:
         best_score = 0
         best_id: str | None = None
         for pid, prof in self._profiles.items():
+            kind = _profile_kind(prof)
+            if kind == "trait":
+                continue
             m = prof.get("match") or {}
             score = 0
 
@@ -130,11 +380,13 @@ class ProfileRegistry:
                     score += 100
 
             if vin_u:
+                best_prefix_len = 0
                 for prefix in m.get("vin_prefixes", []):
                     p_u = prefix.strip().upper()
                     if p_u and vin_u.startswith(p_u):
-                        score = max(score, score + 50 + len(p_u))
-                        break
+                        best_prefix_len = max(best_prefix_len, len(p_u))
+                if best_prefix_len > 0:
+                    score += 50 + best_prefix_len
                 vin_rx = m.get("vin_regex")
                 if vin_rx:
                     try:
@@ -148,6 +400,9 @@ class ProfileRegistry:
                 if ecu_u in ecu_names:
                     score += 10
 
+            if score > 0 and kind == "vehicle":
+                score += 5
+
             if score > best_score:
                 best_score = score
                 best_id = pid
@@ -159,13 +414,88 @@ class ProfileRegistry:
     def summarize_profile(self, prof: dict[str, Any]) -> dict[str, Any]:
         return {
             "id": prof["id"],
-            "make": prof["make"],
-            "model": prof["model"],
-            "years": prof["years"],
+            "kind": _profile_kind(prof),
+            "make": prof.get("make"),
+            "model": prof.get("model"),
+            "years": prof.get("years"),
             "engine": prof.get("engine"),
             "platform": prof.get("platform"),
-            "watch_presets": list(prof.get("watch_presets", {}).keys()),
-            "known_issues": prof.get("known_issues", []),
+            "quirks": prof.get("quirks") or {},
+            "watch_presets": list((prof.get("watch_presets") or {}).keys()),
+            "known_issues": prof.get("known_issues") or [],
+            "inheritance_chain": list(prof.get("_inheritance_chain") or [prof["id"]]),
+        }
+
+    def save_profile(
+        self,
+        profile: dict[str, Any],
+        scope: str = "user",
+        filename: str | None = None,
+    ) -> dict[str, Any]:
+        """Validate, safety-check, write, and hot-reload a declarative profile."""
+        self.validate_dict(profile)
+        pid = profile["id"]
+        kind = _profile_kind(profile)
+
+        parent_id = profile.get("extends")
+        if parent_id and parent_id not in self._raw_profiles:
+            raise ValueError(f"Unknown parent profile in extends: {parent_id!r}")
+        for trait_id in profile.get("traits") or []:
+            if trait_id not in self._raw_profiles:
+                raise ValueError(f"Unknown trait profile: {trait_id!r}")
+
+        for preset_name, preset_cfg in (profile.get("watch_presets") or {}).items():
+            for p in preset_cfg["pids"]:
+                if resolve_pid(p) is None:
+                    raise ValueError(
+                        f"Unknown PID {p!r} in watch_presets.{preset_name}"
+                    )
+
+        for actuator in profile.get("actuators") or []:
+            if actuator.get("status") == "verified":
+                raise ValueError(
+                    "Cannot save unverified/live actuators with status='verified' via save_profile"
+                )
+
+        if filename:
+            fname = _sanitize_filename(filename)
+        else:
+            fname = _sanitize_filename(f"{pid}.json")
+
+        if scope == "user":
+            if self._user_dir is None:
+                raise ValueError("No user profiles directory configured.")
+            dest_dir = self._user_dir
+        elif scope == "repo":
+            if kind == "trait":
+                dest_dir = self._base_dir / "traits"
+            elif kind == "make":
+                dest_dir = self._base_dir / "makes"
+            else:
+                make_slug = _SAFE_SLUG_RE.sub(
+                    "-",
+                    str(profile.get("make") or "custom").lower(),
+                ).strip("-") or "custom"
+                dest_dir = self._base_dir / make_slug
+        else:
+            raise ValueError(f"Invalid scope {scope!r}. Use 'user' or 'repo'.")
+
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / fname
+        dest.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
+
+        self.reload()
+        if pid not in self._profiles:
+            raise ValueError(
+                f"Profile {pid!r} was written to {dest} but failed resolution during reload."
+            )
+        return {
+            "saved": True,
+            "path": str(dest),
+            "profile_id": pid,
+            "kind": kind,
+            "scope": scope,
+            "inheritance_chain": list(self._chains.get(pid, [pid])),
         }
 
 

@@ -10,7 +10,12 @@ from mcp.server.mcpserver import MCPServer
 
 from .elm327 import OBDClient
 from .storage import DiagnosticStore
-from .transports import discover_serial_ports, list_paired_bluetooth_adapters
+from .transports import (
+    discover_ble_adapters,
+    discover_serial_ports,
+    list_paired_bluetooth_adapters,
+    load_saved_adapter_config,
+)
 
 # CRITICAL: Always log to stderr in a stdio MCP server so stdout stays pure JSON-RPC.
 logging.basicConfig(
@@ -32,24 +37,43 @@ def _extract_vin(summary: dict[str, Any]) -> str | None:
 
 
 @mcp.tool()
-def obd_discover_adapters() -> dict[str, Any]:
-    """Discover paired macOS Bluetooth OBD-II adapters, serial ports, and active connection status."""
+def obd_discover_adapters(scan_ble: bool = True) -> dict[str, Any]:
+    """Discover paired Classic Bluetooth, BLE (via bleak), USB serial OBD-II adapters, and saved default."""
     return {
         "status": _client.status(),
+        "saved_default": load_saved_adapter_config(),
         "bluetooth_paired": list_paired_bluetooth_adapters(),
+        "bluetooth_ble": (
+            discover_ble_adapters()
+            if scan_ble
+            else {"available": None, "skipped": True, "devices": []}
+        ),
         "serial_ports": discover_serial_ports(),
+        "supported_transports": ["auto", "macos_rfcomm", "ble", "serial", "tcp", "mock"],
     }
 
 
 @mcp.tool()
-def obd_connect(transport: str = "auto", target: str | None = None) -> dict[str, Any]:
-    """Connect to an OBD-II ELM327 adapter.
+def obd_connect(
+    transport: str = "auto",
+    target: str | None = None,
+    baudrate: int | None = None,
+    save_default: bool = False,
+) -> dict[str, Any]:
+    """Connect to an OBD-II ELM327/STN adapter.
 
     Args:
-        transport: One of 'auto' (macos_rfcomm on macOS, serial elsewhere), 'macos_rfcomm', 'serial', 'tcp', or 'mock'.
-        target: Optional MAC address (for macos_rfcomm), serial path (/dev/cu.*), or host:port (for tcp).
+        transport: One of 'auto', 'macos_rfcomm', 'ble', 'serial', 'tcp', or 'mock'.
+        target: Optional MAC address, BLE UUID (or ble://...), serial path (/dev/cu.* or COM3, optional @baud), or host:port.
+        baudrate: Optional explicit serial baudrate (omit for auto-baudrate negotiation).
+        save_default: If True, persist this adapter as default in ~/.config/obd2-mcp/adapter.json.
     """
-    return _client.connect(transport=transport, target=target)
+    return _client.connect(
+        transport=transport,
+        target=target,
+        baudrate=baudrate,
+        save_default=save_default,
+    )
 
 
 @mcp.tool()
@@ -113,14 +137,14 @@ def obd_record_trace(
 
 
 @mcp.tool()
-def obd_list_profiles() -> dict[str, Any]:
-    """List all loaded declarative vehicle profiles (repo profiles + ~/.config/obd2-mcp/profiles/)."""
-    return {"profiles": _client.profiles.list_profiles()}
+def obd_list_profiles(include_traits: bool = False) -> dict[str, Any]:
+    """List loaded declarative vehicle/make profiles (and optionally reusable trait packs)."""
+    return {"profiles": _client.profiles.list_profiles(include_traits=include_traits)}
 
 
 @mcp.tool()
 def obd_get_profile(profile_id: str | None = None) -> dict[str, Any]:
-    """Return a full vehicle profile by ID, or the auto-matched profile for the connected vehicle."""
+    """Return a full resolved vehicle/make/trait profile by ID, or the auto-matched profile for the connected vehicle."""
     if profile_id:
         prof = _client.profiles.get_profile(profile_id)
         if prof is None:
@@ -130,6 +154,47 @@ def obd_get_profile(profile_id: str | None = None) -> dict[str, Any]:
     if prof is None:
         return {"found": False, "reason": "No matched profile for the current vehicle."}
     return {"found": True, "profile": prof}
+
+
+@mcp.tool()
+def obd_probe_vehicle_capabilities() -> dict[str, Any]:
+    """Run a strictly read-only capability and diagnostic dialect probe for onboarding a new vehicle profile."""
+    return _client.probe_vehicle_capabilities()
+
+
+@mcp.tool()
+def obd_read_enhanced_dtcs(
+    ecu: str | None = None,
+    profile_id: str | None = None,
+) -> dict[str, Any]:
+    """Read enhanced manufacturer DTCs (KWP2000 18 / UDS 19 02) defined on the matched or specified vehicle profile."""
+    return _client.read_enhanced_dtcs(ecu=ecu, profile_id=profile_id)
+
+
+@mcp.tool()
+def obd_read_enhanced_pids(
+    pid_ids: list[str] | None = None,
+    ecu: str | None = None,
+    include_experimental: bool = False,
+    profile_id: str | None = None,
+) -> dict[str, Any]:
+    """Read declarative enhanced PIDs (Mode 21/22/SSM-over-CAN) defined on the matched or specified vehicle profile."""
+    return _client.read_enhanced_pids(
+        pid_ids=pid_ids,
+        ecu=ecu,
+        include_experimental=include_experimental,
+        profile_id=profile_id,
+    )
+
+
+@mcp.tool()
+def obd_save_vehicle_profile(
+    profile: dict[str, Any],
+    scope: str = "user",
+    filename: str | None = None,
+) -> dict[str, Any]:
+    """Validate, save, and hot-reload a vehicle, make, or trait profile ('user' saves to ~/.config/obd2-mcp/profiles/, 'repo' saves to profiles/)."""
+    return _client.profiles.save_profile(profile=profile, scope=scope, filename=filename)
 
 
 @mcp.tool()

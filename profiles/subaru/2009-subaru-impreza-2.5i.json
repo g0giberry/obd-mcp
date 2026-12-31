@@ -1,0 +1,246 @@
+{
+  "$schema": "../schema.json",
+  "id": "subaru-impreza-2009-2.5i-ej253",
+  "schema_version": "1.0",
+  "kind": "vehicle",
+  "extends": "make-subaru",
+  "make": "Subaru",
+  "model": "Impreza 2.5i",
+  "years": [2008, 2009, 2010, 2011],
+  "engine": "2.5L SOHC H4 (EJ253)",
+  "platform": "GE/GH (Denso SH7058 / 4EAT)",
+  "notes": "Baseline captured live from 2009 Subaru Impreza 2.5i Sedan (VIN JF1GE61659H518938, ECM Cal ID EZ1GB00H, TCM Cal ID ZRF36WB0) over Veepeak OBDCheck VP11.",
+  "match": {
+    "vin_prefixes": ["JF1GE6", "JF1GH6"],
+    "cal_ids": ["EZ1GB00H", "ZRF36WB0"],
+    "protocols": ["ISO 15765-4 (CAN 11/500)"]
+  },
+  "ecus": {
+    "ecm": {
+      "tx_header": "7E0",
+      "rx_header": "7E8",
+      "protocol": "ssm_can",
+      "enhanced_pid_dialect": "ssm_can",
+      "notes": "UDS 19 02 FF and KWP2000 18 00 FF 00 return NO DATA; responds natively to Subaru SSM-over-CAN A8 00 <3-byte addr> (E8 <data>)."
+    },
+    "tcm": {
+      "tx_header": "7E1",
+      "rx_header": "7E9",
+      "protocol": "ssm_can",
+      "enhanced_pid_dialect": "ssm_can",
+      "notes": "4EAT TCM (Cal ID ZRF36WB0); responds to SSM-over-CAN (A8 00 ... -> E8 ...). UDS 19 02 FF and 22 10 17 return NO DATA."
+    }
+  },
+  "dtc_overrides": {
+    "P0442": {
+      "description": "Evaporative Emission System Leak Detected (Small Leak)",
+      "common_causes": [
+        "Corroded or pitted fuel filler neck lip preventing gas cap seal",
+        "Aged/cracked gas cap O-ring seal",
+        "Rear EVAP canister vent control solenoid stuck open or corroded connector",
+        "Dry-rotted or split EVAP charcoal canister rubber hoses"
+      ],
+      "diagnostic_steps": [
+        "Inspect gas cap O-ring and feel/sand any rust or pitting on the filler neck sealing lip",
+        "Check Mode 06 MID 0x39 (Cap Off / 0.150\") and MID 0x3B/0x3C EVAP leak test results",
+        "Inspect rear canister vent solenoid, connector corrosion, and rubber vapor hoses; smoke-test if unresolved"
+      ]
+    },
+    "P0457": {
+      "description": "Evaporative Emission System Leak Detected (Fuel Cap Loose/Off)",
+      "common_causes": [
+        "Loose or failed gas cap seal",
+        "Rusted/pitted fuel filler neck mating lip or rusted-through lower filler pipe behind wheel liner",
+        "Stuck-open rear EVAP canister vent control solenoid"
+      ],
+      "diagnostic_steps": [
+        "Verify gas cap clicks tightly and inspect rubber gasket and filler neck sealing surface for rust",
+        "Check lower metal filler neck pipe behind the rear wheel-well liner for corrosion holes",
+        "Run evap_leak_check watch preset and review Mode 06 MID 0x39"
+      ]
+    },
+    "P0420": {
+      "description": "Catalyst System Efficiency Below Threshold (Bank 1)",
+      "common_causes": [
+        "Exhaust manifold or flange gasket leaks upstream of rear O2 sensor",
+        "Oil or coolant contamination from EJ253 external/internal head gasket seepage",
+        "Aging catalytic converter or biased downstream O2 sensor (B1S2)"
+      ],
+      "diagnostic_steps": [
+        "Inspect exhaust manifold flanges and gaskets for soot or leaks before replacing the catalyst",
+        "Compare Mode 06 MID 0x21 (Catalyst Monitor Bank 1) and run af_cat_health watch preset"
+      ]
+    },
+    "P0026": {
+      "description": "Intake Valve Control Solenoid Circuit Range/Performance (Bank 1)",
+      "common_causes": [
+        "Low or dirty engine oil starving the i-AVLS rocker actuation",
+        "Leaking or failed Bank 1 i-AVLS oil pressure switch (oil inside electrical connector)",
+        "Sticking or failed Bank 1 AVLS oil control solenoid"
+      ],
+      "diagnostic_steps": [
+        "Check engine oil level and condition immediately",
+        "Unplug Bank 1 i-AVLS oil pressure switch connector and inspect for oil seepage"
+      ]
+    },
+    "P0028": {
+      "description": "Intake Valve Control Solenoid Circuit Range/Performance (Bank 2)",
+      "common_causes": [
+        "Low or dirty engine oil starving the i-AVLS rocker actuation",
+        "Leaking or failed Bank 2 i-AVLS oil pressure switch (oil inside electrical connector)",
+        "Sticking or failed Bank 2 AVLS oil control solenoid"
+      ],
+      "diagnostic_steps": [
+        "Check engine oil level and condition immediately",
+        "Unplug Bank 2 i-AVLS oil pressure switch connector and inspect for oil seepage"
+      ]
+    },
+    "P0171": {
+      "description": "System Too Lean (Bank 1)",
+      "common_causes": [
+        "Intake boot or vacuum hose leaks after the MAF sensor",
+        "Dirty or drifting MAF sensor",
+        "Exhaust leak upstream of wideband A/F sensor (B1S1)"
+      ],
+      "diagnostic_steps": [
+        "Check LTFT_B1 and STFT_B1 at idle vs 2500 rpm (high trim at idle only points to vacuum leak)",
+        "Inspect intake ducting and clean MAF sensor with MAF-safe cleaner"
+      ]
+    },
+    "P0300": {
+      "description": "Random/Multiple Cylinder Misfire Detected",
+      "common_causes": [
+        "Aging ignition coil pack or cracked spark plug wires",
+        "Worn spark plugs",
+        "Vacuum leaks or uneven fuel delivery"
+      ],
+      "diagnostic_steps": [
+        "Check Mode 06 per-cylinder misfire counters (MIDs 0xA2-0xA5)",
+        "Inspect coil pack towers, plug wires, and spark plug gaps"
+      ]
+    }
+  },
+  "watch_presets": {
+    "evap_leak_check": {
+      "description": "Monitor EVAP purge duty cycle, vapor pressure, and fuel trims during leak diagnosis.",
+      "pids": ["RPM", "EVAP_PURGE", "EVAP_VAPOR_PRESSURE", "STFT_B1", "LTFT_B1", "FUEL_LEVEL"],
+      "window_seconds": 45,
+      "interval_ms": 250,
+      "auto_freeze_on_stall": false
+    },
+    "af_cat_health": {
+      "description": "Compare wideband A/F sensor (B1S1) against downstream O2 (B1S2), catalyst temp, and fuel trims.",
+      "pids": ["AF_B1S1", "O2_B1S2", "CAT_TEMP_B1S1", "STFT_B1", "LTFT_B1", "RPM"],
+      "window_seconds": 30,
+      "interval_ms": 250,
+      "auto_freeze_on_stall": false
+    },
+    "idle_stall_baseline": {
+      "description": "30s rolling watch tuned for EJ253 idle stability and stall capture.",
+      "pids": ["RPM", "AF_B1S1", "STFT_B1", "MAF", "MODULE_VOLTAGE", "RELATIVE_THROTTLE"],
+      "window_seconds": 30,
+      "interval_ms": 200,
+      "auto_freeze_on_stall": true
+    }
+  },
+  "enhanced_pids": [
+    {
+      "id": "ssm_coolant_temp",
+      "name": "SSM Coolant Temperature",
+      "ecu": "ecm",
+      "command": "A8 00 00 00 08",
+      "response_prefix": "E8",
+      "byte_offset": 1,
+      "byte_length": 1,
+      "signed": false,
+      "scale": 1,
+      "offset": -40,
+      "unit": "C",
+      "status": "verified",
+      "notes": "Verified live on EZ1GB00H (E8 81 -> 89 C, matching Mode 01 90 C)."
+    },
+    {
+      "id": "ssm_battery_voltage",
+      "name": "SSM Battery Voltage",
+      "ecu": "ecm",
+      "command": "A8 00 00 00 1C",
+      "response_prefix": "E8",
+      "byte_offset": 1,
+      "byte_length": 1,
+      "signed": false,
+      "scale": 0.08,
+      "offset": 0,
+      "unit": "V",
+      "status": "verified",
+      "notes": "Verified live on EZ1GB00H (E8 AE -> 13.92 V, matching 13.9 V adapter reading)."
+    },
+    {
+      "id": "ssm_knock_correction_advance",
+      "name": "SSM Knock Correction Advance",
+      "ecu": "ecm",
+      "command": "TBD",
+      "unit": "deg",
+      "status": "planned",
+      "notes": "Address 0x000022 returned 0xFF on EZ1GB00H; needs RomRaider logger definition verification."
+    },
+    {
+      "id": "tcm_atf_temp",
+      "name": "4EAT ATF Temperature",
+      "ecu": "tcm",
+      "command": "TBD",
+      "unit": "C",
+      "status": "planned",
+      "notes": "7E1/7E9 speaks SSM-over-CAN (E8 response); exact RAM address for ZRF36WB0 not yet verified."
+    }
+  ],
+  "actuators": [],
+  "known_issues": [
+    {
+      "symptom": "EVAP leak codes P0442 / P0457 (often with MIL on and Mode 06 MID 0x39 failure)",
+      "suspects": [
+        "Corroded/pitted fuel filler neck rim or worn gas cap O-ring",
+        "Rusted-through lower filler pipe behind rear wheel-well liner",
+        "Stuck-open rear EVAP canister vent control solenoid or corroded connector",
+        "Cracked/dry-rotted rubber hoses around rear charcoal canister"
+      ],
+      "checks": [
+        "Inspect gas cap seal and smooth any rust/pitting on filler neck mating lip",
+        "Inspect lower filler neck pipe behind rear wheel liner for rust holes",
+        "Check rear vent valve wiring and run a smoke test if cap/neck check out"
+      ]
+    },
+    {
+      "symptom": "P0026 / P0028 i-AVLS range/performance codes",
+      "suspects": [
+        "Low or degraded engine oil",
+        "Leaking i-AVLS oil pressure switch (oil inside connector)",
+        "Sticking AVLS oil control solenoid"
+      ],
+      "checks": [
+        "Verify engine oil level and condition",
+        "Unplug i-AVLS oil pressure switches on cylinder heads to check for oil intrusion"
+      ]
+    },
+    {
+      "symptom": "Burning oil smell after driving or oil spots under engine",
+      "suspects": [
+        "EJ253 external head gasket oil seepage dripping onto exhaust headers"
+      ],
+      "checks": [
+        "Inspect underside of cylinder head-to-block seams and exhaust heat shields for oil seepage"
+      ]
+    },
+    {
+      "symptom": "P0420 Bank 1 catalyst efficiency code",
+      "suspects": [
+        "Exhaust manifold/flange leaks on boxer exhaust",
+        "Oil- or coolant-fouled catalytic converter",
+        "Aging downstream O2 sensor (B1S2)"
+      ],
+      "checks": [
+        "Check exhaust flanges and gaskets for soot or leaks",
+        "Compare Mode 06 MID 0x21 and run af_cat_health watch preset"
+      ]
+    }
+  ]
+}

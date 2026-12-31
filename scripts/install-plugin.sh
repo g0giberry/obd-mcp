@@ -10,10 +10,10 @@ if [[ ! -x "$UV_BIN" ]]; then
   exit 1
 fi
 
-mkdir -p "$PLUGIN_DEST/skills/obd2-diagnostics" "$PLUGIN_DEST/rules"
+mkdir -p "$PLUGIN_DEST/skills" "$PLUGIN_DEST/rules"
 cp "$REPO_ROOT/plugin/plugin.json" "$PLUGIN_DEST/plugin.json"
 cp "$REPO_ROOT/plugin/README.md" "$PLUGIN_DEST/README.md"
-cp "$REPO_ROOT/plugin/skills/obd2-diagnostics/SKILL.md" "$PLUGIN_DEST/skills/obd2-diagnostics/SKILL.md"
+cp -R "$REPO_ROOT/plugin/skills/"* "$PLUGIN_DEST/skills/"
 cp "$REPO_ROOT/plugin/rules/AGENTS.md" "$PLUGIN_DEST/rules/AGENTS.md"
 
 cat > "$PLUGIN_DEST/mcp_config.json" <<EOF

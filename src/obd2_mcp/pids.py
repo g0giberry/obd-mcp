@@ -109,6 +109,18 @@ def _decode_cat_temp(d: bytes) -> dict[str, float]:
     return {"c": c, "f": _c_to_f(c)}
 
 
+def _decode_wideband_v(d: bytes) -> dict[str, float]:
+    lam = round(((d[0] << 8) | d[1]) * 2.0 / 65536.0, 4)
+    v = round(((d[2] << 8) | d[3]) * 8.0 / 65536.0, 3)
+    return {"lambda": lam, "voltage_v": v}
+
+
+def _decode_wideband_ma(d: bytes) -> dict[str, float]:
+    lam = round(((d[0] << 8) | d[1]) * 2.0 / 65536.0, 4)
+    ma = round(((d[2] << 8) | d[3]) / 256.0 - 128.0, 3)
+    return {"lambda": lam, "current_ma": ma}
+
+
 PID_SPECS: dict[int, PIDSpec] = {
     0x03: PIDSpec(0x03, "FUEL_STATUS", "Fuel system status", "status", _decode_fuel_system),
     0x04: PIDSpec(0x04, "ENGINE_LOAD", "Calculated engine load", "%", _decode_pct),
@@ -133,12 +145,18 @@ PID_SPECS: dict[int, PIDSpec] = {
     0x1C: PIDSpec(0x1C, "OBD_STANDARD", "OBD standards this vehicle conforms to", "enum", lambda d: _OBD_STANDARDS.get(d[0], f"Standard {d[0]}")),
     0x1F: PIDSpec(0x1F, "RUN_TIME", "Run time since engine start", "s", lambda d: (d[0] << 8) | d[1]),
     0x21: PIDSpec(0x21, "DISTANCE_W_MIL", "Distance traveled with MIL on", "km/mi", _decode_distance),
+    0x24: PIDSpec(0x24, "AF_B1S1", "Wideband A/F Sensor Bank 1 Sensor 1 (lambda & voltage)", "lambda/V", _decode_wideband_v),
+    0x28: PIDSpec(0x28, "AF_B2S1", "Wideband A/F Sensor Bank 2 Sensor 1 (lambda & voltage)", "lambda/V", _decode_wideband_v),
+    0x2C: PIDSpec(0x2C, "COMMANDED_EGR", "Commanded EGR", "%", _decode_pct),
+    0x2D: PIDSpec(0x2D, "EGR_ERROR", "EGR error", "%", _decode_trim),
     0x2E: PIDSpec(0x2E, "EVAP_PURGE", "Commanded evaporative purge", "%", _decode_pct),
     0x2F: PIDSpec(0x2F, "FUEL_LEVEL", "Fuel tank level input", "%", _decode_pct),
     0x30: PIDSpec(0x30, "WARMUPS_SINCE_CLEAR", "Warm-ups since codes cleared", "count", lambda d: int(d[0])),
     0x31: PIDSpec(0x31, "DISTANCE_SINCE_CLEAR", "Distance traveled since codes cleared", "km/mi", _decode_distance),
     0x32: PIDSpec(0x32, "EVAP_VAPOR_PRESSURE", "Evap. system vapor pressure", "Pa", _decode_evap_vp),
     0x33: PIDSpec(0x33, "BARO_PRESSURE", "Absolute barometric pressure", "kPa", lambda d: float(d[0])),
+    0x34: PIDSpec(0x34, "AF_B1S1_CURRENT", "Wideband A/F Sensor Bank 1 Sensor 1 (lambda & current)", "lambda/mA", _decode_wideband_ma),
+    0x38: PIDSpec(0x38, "AF_B2S1_CURRENT", "Wideband A/F Sensor Bank 2 Sensor 1 (lambda & current)", "lambda/mA", _decode_wideband_ma),
     0x3C: PIDSpec(0x3C, "CAT_TEMP_B1S1", "Catalyst temperature Bank 1 Sensor 1", "C/F", _decode_cat_temp),
     0x3D: PIDSpec(0x3D, "CAT_TEMP_B2S1", "Catalyst temperature Bank 2 Sensor 1", "C/F", _decode_cat_temp),
     0x42: PIDSpec(0x42, "MODULE_VOLTAGE", "Control module voltage", "V", lambda d: round(((d[0] << 8) | d[1]) / 1000.0, 3)),
@@ -150,7 +168,10 @@ PID_SPECS: dict[int, PIDSpec] = {
     0x49: PIDSpec(0x49, "ACCEL_PEDAL_D", "Accelerator pedal position D", "%", _decode_pct),
     0x4A: PIDSpec(0x4A, "ACCEL_PEDAL_E", "Accelerator pedal position E", "%", _decode_pct),
     0x4C: PIDSpec(0x4C, "COMMANDED_THROTTLE", "Commanded throttle actuator", "%", _decode_pct),
+    0x4D: PIDSpec(0x4D, "TIME_W_MIL", "Time run with MIL on", "min", lambda d: (d[0] << 8) | d[1]),
+    0x4E: PIDSpec(0x4E, "TIME_SINCE_CLEAR", "Time since trouble codes cleared", "min", lambda d: (d[0] << 8) | d[1]),
     0x51: PIDSpec(0x51, "FUEL_TYPE", "Fuel type", "enum", lambda d: _FUEL_TYPES.get(d[0], f"Type {d[0]}")),
+    0x5A: PIDSpec(0x5A, "REL_ACCEL_PEDAL", "Relative accelerator pedal position", "%", _decode_pct),
 }
 
 PID_BY_NAME: dict[str, PIDSpec] = {spec.name.upper(): spec for spec in PID_SPECS.values()}
@@ -249,6 +270,8 @@ def decode_mode09_text(payload: bytes, is_binary: bool = False) -> str | None:
 # Common DTC description lookup (powertrain, network, and Chrysler-common codes)
 DTC_DESCRIPTIONS: dict[str, str] = {
     "P0016": "Crankshaft Position - Camshaft Position Correlation (Bank 1 Sensor A)",
+    "P0026": "Intake Valve Control Solenoid Circuit Range/Performance (Bank 1)",
+    "P0028": "Intake Valve Control Solenoid Circuit Range/Performance (Bank 2)",
     "P0101": "Mass or Volume Air Flow Circuit Range/Performance",
     "P0113": "Intake Air Temperature Sensor 1 Circuit High",
     "P0118": "Engine Coolant Temperature Sensor 1 Circuit High",
@@ -441,3 +464,129 @@ def decode_mode06_records(payload: bytes) -> list[dict[str, Any]]:
             "raw": {"value": raw_val, "min": raw_min, "max": raw_max},
         })
     return records
+
+
+def decode_enhanced_dtcs(payload: bytes) -> dict[str, Any]:
+    """Decode UDS Service 19 02 (0x59 0x02) or KWP2000 Service 18 (0x58) DTC payloads."""
+    if not payload:
+        return {"dtcs": [], "raw_hex": ""}
+    raw_hex = payload.hex(" ").upper()
+    if payload[0] == 0x7F and len(payload) >= 3:
+        return {
+            "dtcs": [],
+            "nrc": {
+                "service": f"0x{payload[1]:02X}",
+                "code": f"0x{payload[2]:02X}",
+            },
+            "raw_hex": raw_hex,
+        }
+    if payload[0] == 0x59 and len(payload) >= 3 and payload[1] == 0x02:
+        dtcs: list[dict[str, Any]] = []
+        body = payload[3:]
+        for i in range(0, len(body) - 3, 4):
+            b1, b2, ftb, status = body[i], body[i + 1], body[i + 2], body[i + 3]
+            code = decode_dtc_pair(b1, b2)
+            if not code:
+                continue
+            dtcs.append({
+                "code": code,
+                "description": describe_dtc(code),
+                "ftb": f"0x{ftb:02X}",
+                "status_byte": f"0x{status:02X}",
+                "status_flags": {
+                    "test_failed": bool(status & 0x01),
+                    "pending": bool(status & 0x04),
+                    "confirmed": bool(status & 0x08),
+                    "mil_requested": bool(status & 0x80),
+                },
+            })
+        return {"protocol": "uds_19_02", "dtcs": dtcs, "raw_hex": raw_hex}
+    if payload[0] == 0x58 and len(payload) >= 2:
+        dtcs = []
+        body = payload[2:]
+        for i in range(0, len(body) - 2, 3):
+            b1, b2, status = body[i], body[i + 1], body[i + 2]
+            code = decode_dtc_pair(b1, b2)
+            if not code:
+                continue
+            dtcs.append({
+                "code": code,
+                "description": describe_dtc(code),
+                "status_byte": f"0x{status:02X}",
+            })
+        return {"protocol": "kwp2000_18", "dtcs": dtcs, "raw_hex": raw_hex}
+    return {"dtcs": [], "raw_hex": raw_hex}
+
+
+def decode_enhanced_pid_value(payload: bytes, spec: dict[str, Any]) -> dict[str, Any]:
+    """Decode a Mode 21/22/SSM-over-CAN enhanced PID payload using a profile spec."""
+    if not payload:
+        return {"ok": False, "error": "Empty payload", "raw_hex": ""}
+    raw_hex = payload.hex(" ").upper()
+    if payload[0] == 0x7F and len(payload) >= 3:
+        return {
+            "ok": False,
+            "nrc": {
+                "service": f"0x{payload[1]:02X}",
+                "code": f"0x{payload[2]:02X}",
+            },
+            "raw_hex": raw_hex,
+        }
+
+    prefix_str = str(spec.get("response_prefix") or "").strip()
+    prefix = bytes.fromhex(prefix_str) if prefix_str else b""
+    if prefix and not payload.startswith(prefix):
+        return {
+            "ok": False,
+            "error": "Response prefix mismatch",
+            "expected_prefix": prefix.hex(" ").upper(),
+            "raw_hex": raw_hex,
+        }
+
+    if "bit_offset" in spec and "bit_length" in spec:
+        bit_offset = int(spec["bit_offset"])
+        bit_length = int(spec["bit_length"])
+        data = payload[len(prefix) :]
+        total_bits = len(data) * 8
+        if bit_length <= 0 or bit_offset < 0 or bit_offset + bit_length > total_bits:
+            return {
+                "ok": False,
+                "error": f"Bit slice [{bit_offset}:{bit_offset + bit_length}] out of range ({total_bits} bits)",
+                "raw_hex": raw_hex,
+            }
+        big_int = int.from_bytes(data, "big", signed=False)
+        shift = total_bits - (bit_offset + bit_length)
+        raw_int = (big_int >> shift) & ((1 << bit_length) - 1)
+        if spec.get("signed") and raw_int >= (1 << (bit_length - 1)):
+            raw_int -= 1 << bit_length
+    else:
+        offset = int(spec.get("byte_offset", len(prefix)))
+        length = int(spec.get("byte_length", 1))
+        if offset < 0 or length <= 0 or offset + length > len(payload):
+            return {
+                "ok": False,
+                "error": f"Byte slice [{offset}:{offset + length}] out of range ({len(payload)} bytes)",
+                "raw_hex": raw_hex,
+            }
+        byteorder = "little" if spec.get("endianness") == "little" else "big"
+        raw_int = int.from_bytes(
+            payload[offset : offset + length],
+            byteorder=byteorder,
+            signed=bool(spec.get("signed", False)),
+        )
+
+    enum_map = spec.get("enum_map")
+    if isinstance(enum_map, dict) and str(raw_int) in enum_map:
+        value: Any = enum_map[str(raw_int)]
+    else:
+        scale = float(spec.get("scale", 1.0))
+        add_offset = float(spec.get("offset", 0.0))
+        value = round(raw_int * scale + add_offset, 4)
+
+    return {
+        "ok": True,
+        "value": value,
+        "raw": raw_int,
+        "unit": spec.get("unit"),
+        "raw_hex": raw_hex,
+    }

@@ -1,33 +1,48 @@
 # Vehicle Profiles Specification (`schema_version: "1.0"`)
 
-Vehicle profiles let `obd2-mcp` adapt to any make, model, year, or engine using declarative JSON files validated against [`profiles/schema.json`](../../profiles/schema.json).
+Vehicle profiles let `obd2-mcp` adapt to any make, model, year, or engine using declarative, composable JSON files validated against [`profiles/schema.json`](../../profiles/schema.json).
+
+## Layered Architecture (Traits → Make Packs → Vehicle Packs)
+1. **Trait Packs (`kind: "trait"`, `profiles/traits/`):** Reusable protocol and capability building blocks (e.g., `trait-can-11bit`, `trait-can-29bit`, `trait-uds-can`, `trait-kwp2000-can`, `trait-ssm-can`, `trait-wideband-af`). Traits are never matched directly against a vehicle VIN.
+2. **Make Packs (`kind: "make"`, `profiles/makes/`):** OEM-level defaults matching broadly by WMI prefixes (e.g., `make-chrysler`, `make-subaru`, `make-ford`, `make-gm`, `make-toyota`, `make-honda`). Compose one or more `traits` and define typical ECU headers, common OEM DTC overrides, watch presets, and experimental candidate PIDs.
+3. **Vehicle Packs (`kind: "vehicle"`, default):** Model/year/engine/calibration-specific profiles (e.g., `chrysler-200-2012-3.6l-pentastar`, `subaru-impreza-2009-2.5i-ej253`). Set `"extends": "make-<brand>"` to inherit OEM defaults and layer on vehicle-specific quirks, verified Cal ID PIDs, and known issues.
+
+## Inheritance & Merge Rules
+Resolution order in `ProfileRegistry._resolve_profile()` (cycle-checked, max depth `3`):
+1. `extends` parent (already resolved)
+2. Own `traits` (in declared order)
+3. Own profile fields
+
+Merge behavior:
+- **Dicts (`ecus`, `dtc_overrides`, `watch_presets`):** deep-merged per key; overlay wins. On non-trait profiles, any headerless ECU stub inherited from a trait is dropped after resolution.
+- **`quirks`:** deep-merged; `notes` lists are concatenated and deduped in order.
+- **Keyed lists (`enhanced_pids`, `actuators`):** merged by `id`; overlay replaces matching `id` (so a vehicle pack can promote an `"experimental"` make-pack PID to `"verified"`).
+- **Unkeyed list (`known_issues`):** overlay items are prepended (deduped by `symptom`).
+- **`match`:** **never inherited** from parent profiles, preventing child vehicle profiles from accidentally inheriting broad 3-char WMI prefixes.
 
 ## Discovery & Override Precedence
 `ProfileRegistry` loads all `*.json` files (excluding `schema.json` and filenames starting with `_`) from:
-1. `<repo>/profiles/` (bundled profiles)
+1. `<repo>/profiles/` (bundled traits, make packs, and vehicle profiles)
 2. `~/.config/obd2-mcp/profiles/` (or `$OBD2_PROFILES_DIR` if set) — local overrides win when two profiles share the same `id`.
 
 ## Matching Precedence
-When `obd_vehicle_summary()` reads Mode 09 identity (`vin`, `cal_id`, `ecu_name`), `match_vehicle()` scores each profile:
-1. **`cal_id` exact match** (`+100` — strongest signal for exact ECU software)
-2. **`vin_prefixes` match** (`+50 + len(prefix)`) and/or **`vin_regex` match** (`+45`)
+`match_vehicle()` skips `kind == "trait"` profiles and scores each candidate:
+1. **`cal_id` exact match** (`+100`)
+2. **Longest `vin_prefixes` match** (`+50 + len(prefix)`) and/or **`vin_regex` match** (`+45`)
 3. **`ecu_names` exact match** (`+10`)
-
-The highest-scoring profile with score `> 0` is attached to `vehicle_summary()` under `matched_profile` and used to enrich DTC descriptions with `common_causes` and `diagnostic_steps`.
+4. **Vehicle specificity bonus** (`+5` whenever `score > 0` and `kind == "vehicle"`)
 
 ## Schema Sections
-- **Identity (required):** `id` (unique kebab-case), `schema_version` (`"1.0"`), `make`, `model`, `years` (array of ints or `{min, max}`). Optional: `engine`, `platform`, `notes`.
+- **Identity:** `id`, `schema_version` (`"1.0"`), optional `kind` (`"trait" | "make" | "vehicle"`), optional `extends`, optional `traits`, `make`, `model`, `years`, `engine`, `platform`, `notes`.
+- **`quirks`:** `o2_upstream` (`"narrowband" | "wideband" | "mixed"`), `can_id_bits` (`11 | 29`), `broadcast_header`, `mode09_ecu_name`, `notes`.
 - **`match`:** `vin_prefixes`, `vin_regex`, `cal_ids`, `ecu_names`, `protocols`.
-- **`ecus`:** Map of logical ECU keys (`pcm`, `tcm`, etc.) to `{tx_header, rx_header, protocol, extended_session_cmd, default_session_cmd, tester_present_cmd, enhanced_dtc_cmd, notes}`.
-- **`dtc_overrides`:** Make/engine-specific descriptions, `common_causes`, and `diagnostic_steps` keyed by DTC code (e.g. `"P0420"`).
+- **`ecus`:** Map of logical ECU keys to `{tx_header?, rx_header?, protocol?, extended_session_cmd?, default_session_cmd?, tester_present_cmd?, enhanced_dtc_cmd?, enhanced_pid_dialect?, requires_rx_filter?, probe_commands?, notes?}`.
+- **`dtc_overrides`:** OEM/engine-specific DTC descriptions, `common_causes`, and `diagnostic_steps`.
 - **`watch_presets`:** Named rolling-watch presets usable via `obd_start_watch(preset="...")`.
-- **`enhanced_pids` (v0.2):** Declarative read-only Mode `21`/`22` definitions (`command`, `response_prefix`, `byte_offset`, `byte_length`, `signed`, `scale`, `offset`, `unit`, `status`: `"verified" | "experimental" | "planned"`).
-- **`actuators` (v0.3):** Whitelisted bidirectional controls (`session_cmd`, `control_cmd_template`, `release_cmd`, `engine_state`, `max_duration_s`, `min_value`, `max_value`, `unit`, `status`: `"verified" | "planned"`).
+- **`enhanced_pids`:** Declarative read-only Mode `21`/`22`/SSM-over-CAN definitions supporting byte slicing (`byte_offset`, `byte_length`, `endianness`) **or** bit slicing (`bit_offset`, `bit_length`), `signed`, `scale`, `offset`, `unit`, `enum_map`, and `status` (`"verified" | "experimental" | "planned"`).
+- **`actuators` (v0.3):** Whitelisted bidirectional controls (`status`: `"verified" | "planned"`). `obd_save_vehicle_profile` refuses to save actuators marked `"verified"`.
 - **`known_issues`:** Symptom → suspects → recommended diagnostic checks.
 
 ## Onboarding a New Vehicle
-1. Run `obd_vehicle_summary()` to capture VIN, Cal ID, ECU name, protocol, and supported Mode 01 PIDs.
-2. Copy `profiles/_template.json` to `profiles/<make>/<year>-<make>-<model>.json`.
-3. Fill in identity, `match`, ECU headers (test read-only `ATSH <tx>` + enhanced DTC command if known), `watch_presets`, `dtc_overrides`, and `known_issues`.
-4. Leave unverified `enhanced_pids` / `actuators` marked `"status": "planned"`.
-5. Run `uv run pytest -v` to validate against `profiles/schema.json`.
+- **Via MCP skill (`obd2-onboard-vehicle`):** Ask *"add the connected vehicle profile"*. The skill calls `obd_probe_vehicle_capabilities()`, reuses matching Trait & Make Packs, builds capability-matched presets, saves via `obd_save_vehicle_profile(scope="user")` (or `scope="repo"` when contributing), and verifies with `obd_vehicle_summary()`.
+- **Via OBDb importer:** Run `uv run obd2-import-obdb <signalset.json> -o <out.json> --id <id> --make <make> --model <model> --years <range> --extends make-<brand>`.

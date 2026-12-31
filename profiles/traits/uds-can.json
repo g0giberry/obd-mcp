@@ -1,0 +1,23 @@
+{
+  "$schema": "../schema.json",
+  "id": "trait-uds-can",
+  "schema_version": "1.0",
+  "kind": "trait",
+  "notes": "ISO 14229 UDS diagnostic defaults over CAN (Service 19 DTCs, Service 22 ReadDataByIdentifier).",
+  "quirks": {
+    "notes": [
+      "Supports ISO 14229 UDS (Service 19 DTCs, Service 22 ReadDataByIdentifier)."
+    ]
+  },
+  "ecus": {
+    "pcm": {
+      "protocol": "uds_can",
+      "extended_session_cmd": "10 03",
+      "default_session_cmd": "10 01",
+      "tester_present_cmd": "3E 00",
+      "enhanced_dtc_cmd": "19 02 FF",
+      "enhanced_pid_dialect": "mode22",
+      "probe_commands": ["19 02 FF", "22 F1 90"]
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "$schema": "../schema.json",
+  "id": "make-ford",
+  "schema_version": "1.0",
+  "kind": "make",
+  "make": "Ford",
+  "traits": ["trait-can-11bit", "trait-uds-can"],
+  "notes": "Starter make pack for CAN-era Ford / Lincoln / Mercury vehicles.",
+  "match": {
+    "vin_prefixes": ["1FA", "1FB", "1FC", "1FD", "1FM", "1FT", "2FM", "3FA", "3FT"],
+    "protocols": ["ISO 15765-4 (CAN 11/500)"]
+  },
+  "ecus": {
+    "pcm": {
+      "tx_header": "7E0",
+      "rx_header": "7E8",
+      "protocol": "uds_can",
+      "extended_session_cmd": "10 03",
+      "default_session_cmd": "10 01",
+      "tester_present_cmd": "3E 00",
+      "enhanced_dtc_cmd": "19 02 FF",
+      "enhanced_pid_dialect": "mode22",
+      "probe_commands": ["19 02 FF", "22 F1 90"]
+    },
+    "tcm": {
+      "tx_header": "7E1",
+      "rx_header": "7E9",
+      "protocol": "uds_can"
+    }
+  },
+  "watch_presets": {
+    "idle_stall_baseline": {
+      "description": "General rolling watch preset for Ford idle and stall diagnosis.",
+      "pids": ["RPM", "O2_B1S1", "STFT_B1", "LTFT_B1", "MAF", "MODULE_VOLTAGE", "RELATIVE_THROTTLE"],
+      "window_seconds": 30,
+      "interval_ms": 200,
+      "auto_freeze_on_stall": true
+    }
+  }
+}

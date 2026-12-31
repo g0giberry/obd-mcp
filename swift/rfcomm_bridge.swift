@@ -8,7 +8,11 @@ import IOBluetooth
 //   {"cmd":"send","data":"0100","timeout_ms":4000}
 //   {"cmd":"disconnect"}
 
-let obdNameTokens = ["OBD", "ELM", "VEEPEAK", "V-LINK", "VLINK", "VGATE", "OBDLINK"]
+let obdNameTokens = [
+    "OBD", "ELM", "VEEPEAK", "V-LINK", "VLINK", "VGATE", "VLINKER", "OBDLINK",
+    "BAFX", "KONNWEI", "CARISTA", "BLUEDRIVER", "FIXD", "TONWON", "NEXAS",
+    "NEXLINK", "LELINK", "KIWI", "PLX", "CARLY", "SCANTOOL", "ANCIEL", "ICAR",
+]
 
 func normalizeAddress(_ addr: String) -> String {
     return addr.uppercased()
