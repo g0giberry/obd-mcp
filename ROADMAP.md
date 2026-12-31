@@ -40,13 +40,12 @@
   - **Tier 3 Routines & Low-Risk:** KOEO transmission solenoid electrical check, low-risk BCM actuators, Service `31` relative compression (`koeo_crank`) / self-test / throttle relearn / adaptive reset
 - [x] SQLite `actuator_audit` table logging every actuator invocation, bounds check, verification receipt, and before/during/after trace, plus read-only `obd_list_actuator_audits` / `obd_get_actuator_audit` tools
 
-## v0.4 — Expanded Adapter & Bus Support
-*Spec:* [`docs/specs/adapters-and-buses-spec.md`](docs/specs/adapters-and-buses-spec.md) · [`docs/specs/android-companion-sync-spec.md`](docs/specs/android-companion-sync-spec.md)
+## v0.4 — Expanded Adapter & Bus Support (Shipped)
+*Spec:* [`docs/specs/adapters-and-buses-spec.md`](docs/specs/adapters-and-buses-spec.md)
 - [x] Native BLE transport via optional `bleak` (`uv sync --extra ble`) with GATT UUID matrix & generic fallback
 - [x] Cross-platform USB serial discovery (`comports()`) with auto-baudrate negotiation & `port@baud` syntax
 - [x] Smart `transport="auto"` routing, saved default adapter (`~/.config/obd2-mcp/adapter.json`), and adapter chipset detection (`ATI`/`STI`/`AT@1`/`ATAL`)
 - [x] Dual-bus adapter support (OBDLink EX / MX+ / vLinker STN `STP 53` MS-CAN & `STP 61` SW-CAN with guaranteed `ATSP0` restore)
-- [ ] Optional Android companion app for headless drive logging with SQLite sync and strictly read-only BT/BLE-to-TCP live bridge mode (loopback default, command allowlist, auto-disconnect for Pin 16 auto-sleep)
 
 ## v0.5 — Interactive UI (Antigravity MCP App)
 *Spec:* [`docs/specs/mcp-app-ui-spec.md`](docs/specs/mcp-app-ui-spec.md)
@@ -60,3 +59,7 @@
 - [ ] One-step SSRF-guarded official OEM TSB PDF download into the local manual library (`obd_fetch_nhtsa_tsb_pdf`)
 - [ ] Persistent per-vehicle BYO local manual library (`~/.local/share/obd2-mcp/manuals/`) with hybrid Markdown + SQLite FTS5 + DTC index, on-demand PDF diagram PNG rendering, and `obd2-import-manual` CLI
 - [ ] Clean-room additive `profiles/schema.json` extensions (`nominal_sensor_ranges`, `dtc_overrides.*.enable_criteria`/`set_condition`, `bus_topology`) and local-only `knowledge_base` metadata in `obd_vehicle_summary`
+
+## Deferred / Backlog
+*Spec:* [`docs/specs/android-companion-sync-spec.md`](docs/specs/android-companion-sync-spec.md) *(independent; does not block v0.5 or v0.6)*
+- [ ] Optional Android companion app for headless drive logging with SQLite sync and strictly read-only BT/BLE-to-TCP live bridge mode (loopback default, command allowlist, auto-disconnect for Pin 16 auto-sleep)

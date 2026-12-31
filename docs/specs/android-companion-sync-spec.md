@@ -1,4 +1,4 @@
-# Android Companion Logger & SQLite Sync Specification (v0.4 — Planned)
+# Android Companion Logger & SQLite Sync Specification (Deferred)
 
 This specification defines the optional, read-only Android companion logger and its idempotent SQLite sync workflow into `obd2-mcp`.
 
