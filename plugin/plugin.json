@@ -1,0 +1,11 @@
+{
+  "name": "obd2-diagnostics",
+  "displayName": "OBD-II Vehicle Diagnostics",
+  "version": "0.1.0",
+  "description": "Connects directly to ELM327 OBD-II adapters (including Veepeak OBDCheck VP11 via native macOS IOBluetooth RFCOMM, USB serial, Wi-Fi/TCP bridge, or mock simulator) for read-only diagnostics, declarative vehicle profiles, DTCs, freeze frames, Mode 06, rolling watch capture, and telemetry tracing.",
+  "suggestedPrompts": [
+    "Run a full diagnostic scan on my car and explain any trouble codes",
+    "Start the 30-second rolling stall watch",
+    "List loaded vehicle profiles and inspect the matched profile"
+  ]
+}

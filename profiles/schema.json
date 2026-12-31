@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/obd2-mcp/profiles/schema.json",
+  "title": "OBD-II Vehicle Profile",
+  "description": "Declarative per-vehicle/make/model diagnostic configuration for obd2-mcp.",
+  "type": "object",
+  "required": ["id", "schema_version", "make", "model", "years"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9.]+)*$",
+      "description": "Unique lowercase kebab-case identifier."
+    },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "make": { "type": "string", "minLength": 1 },
+    "model": { "type": "string", "minLength": 1 },
+    "years": {
+      "oneOf": [
+        {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1996, "maximum": 2100 },
+          "minItems": 1
+        },
+        {
+          "type": "object",
+          "required": ["min", "max"],
+          "additionalProperties": false,
+          "properties": {
+            "min": { "type": "integer", "minimum": 1996, "maximum": 2100 },
+            "max": { "type": "integer", "minimum": 1996, "maximum": 2100 }
+          }
+        }
+      ]
+    },
+    "engine": { "type": "string" },
+    "platform": { "type": "string" },
+    "notes": { "type": "string" },
+    "match": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "vin_prefixes": { "type": "array", "items": { "type": "string", "minLength": 3 } },
+        "vin_regex": { "type": "string" },
+        "cal_ids": { "type": "array", "items": { "type": "string" } },
+        "ecu_names": { "type": "array", "items": { "type": "string" } },
+        "protocols": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ecus": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["tx_header", "rx_header"],
+        "additionalProperties": false,
+        "properties": {
+          "tx_header": { "type": "string", "pattern": "^[0-9A-Fa-f]{3}$|^[0-9A-Fa-f]{8}$" },
+          "rx_header": { "type": "string", "pattern": "^[0-9A-Fa-f]{3}$|^[0-9A-Fa-f]{8}$" },
+          "protocol": {
+            "type": "string",
+            "enum": ["iso15765_can", "kwp2000_can", "uds_can", "ms_can", "sw_can"]
+          },
+          "extended_session_cmd": { "type": "string" },
+          "default_session_cmd": { "type": "string" },
+          "tester_present_cmd": { "type": "string" },
+          "enhanced_dtc_cmd": { "type": "string" },
+          "notes": { "type": "string" }
+        }
+      }
+    },
+    "dtc_overrides": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["description"],
+        "additionalProperties": false,
+        "properties": {
+          "description": { "type": "string" },
+          "common_causes": { "type": "array", "items": { "type": "string" } },
+          "diagnostic_steps": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "watch_presets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["pids"],
+        "additionalProperties": false,
+        "properties": {
+          "description": { "type": "string" },
+          "pids": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+          "window_seconds": { "type": "number", "minimum": 5, "maximum": 300 },
+          "interval_ms": { "type": "integer", "minimum": 50, "maximum": 2000 },
+          "auto_freeze_on_stall": { "type": "boolean" }
+        }
+      }
+    },
+    "enhanced_pids": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "ecu", "command", "status"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "ecu": { "type": "string" },
+          "command": { "type": "string" },
+          "response_prefix": { "type": "string" },
+          "byte_offset": { "type": "integer", "minimum": 0 },
+          "byte_length": { "type": "integer", "minimum": 1, "maximum": 4 },
+          "signed": { "type": "boolean" },
+          "scale": { "type": "number" },
+          "offset": { "type": "number" },
+          "unit": { "type": "string" },
+          "status": { "type": "string", "enum": ["verified", "experimental", "planned"] },
+          "notes": { "type": "string" }
+        }
+      }
+    },
+    "actuators": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "ecu", "engine_state", "max_duration_s", "status"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "ecu": { "type": "string" },
+          "session_cmd": { "type": "string" },
+          "control_cmd_template": { "type": "string" },
+          "release_cmd": { "type": "string" },
+          "engine_state": {
+            "type": "string",
+            "enum": ["koeo_only", "running_idle", "any_stationary"]
+          },
+          "max_duration_s": { "type": "number", "minimum": 1, "maximum": 30 },
+          "min_value": { "type": "number" },
+          "max_value": { "type": "number" },
+          "unit": { "type": "string" },
+          "status": { "type": "string", "enum": ["verified", "planned"] },
+          "notes": { "type": "string" }
+        }
+      }
+    },
+    "known_issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["symptom", "suspects"],
+        "additionalProperties": false,
+        "properties": {
+          "symptom": { "type": "string" },
+          "suspects": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+          "checks": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

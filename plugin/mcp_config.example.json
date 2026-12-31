@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "obd2": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "/ABSOLUTE/PATH/TO/obd2-mcp",
+        "python",
+        "-m",
+        "obd2_mcp.server"
+      ]
+    }
+  }
+}
