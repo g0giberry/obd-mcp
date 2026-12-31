@@ -52,3 +52,10 @@
 - [ ] Embedded live dashboard with gauges and real-time rolling watch waveforms
 - [ ] Bank 1 vs Bank 2 O2 overlay and STFT/EVAP correlation plots
 - [ ] Before/after repair diff viewer backed by SQLite sessions
+
+## v0.6 — Service Manuals & NHTSA Intelligence (Planned)
+*Spec:* [`docs/specs/service-manuals-and-nhtsa-spec.md`](docs/specs/service-manuals-and-nhtsa-spec.md) *(strictly read-only; independent of v0.3/v0.5)*
+- [ ] NHTSA recalls, Manufacturer Communications (TSBs), optional complaints, and privacy-preserving masked-VIN vPIC decoding with SQLite caching (`obd_lookup_nhtsa`)
+- [ ] One-step SSRF-guarded official OEM TSB PDF download into the local manual library (`obd_fetch_nhtsa_tsb_pdf`)
+- [ ] Persistent per-vehicle BYO local manual library (`~/.local/share/obd2-mcp/manuals/`) with hybrid Markdown + SQLite FTS5 + DTC index, on-demand PDF diagram PNG rendering, and `obd2-import-manual` CLI
+- [ ] Clean-room additive `profiles/schema.json` extensions (`nominal_sensor_ranges`, `dtc_overrides.*.enable_criteria`/`set_condition`, `bus_topology`) and local-only `knowledge_base` metadata in `obd_vehicle_summary`

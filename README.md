@@ -82,7 +82,7 @@ uv run obd2-import-obdb path/to/signalsets/v3/default.json \
 See [`docs/specs/vehicle-profiles-spec.md`](docs/specs/vehicle-profiles-spec.md) for the full specification.
 
 ## Documentation
-- [`ROADMAP.md`](ROADMAP.md) — Phased roadmap from v0.1 through v0.5 (each milestone linked to its spec)
+- [`ROADMAP.md`](ROADMAP.md) — Phased roadmap from v0.1 through v0.6 (each milestone linked to its spec)
 - [`docs/specs/architecture.md`](docs/specs/architecture.md) — System architecture, transports, ISO-TP, SQLite schema, and MCP tool catalog (v0.1/v0.2)
 - [`docs/specs/vehicle-profiles-spec.md`](docs/specs/vehicle-profiles-spec.md) — Layered trait/make/vehicle profile schema and matching precedence
 - [`docs/specs/enhanced-diagnostics-spec.md`](docs/specs/enhanced-diagnostics-spec.md) — Enhanced DTC/PID decoding, onboarding flow, and OBDb importer (v0.2)
@@ -91,6 +91,7 @@ See [`docs/specs/vehicle-profiles-spec.md`](docs/specs/vehicle-profiles-spec.md)
 - [`docs/specs/adapters-and-buses-spec.md`](docs/specs/adapters-and-buses-spec.md) — BLE, USB serial, RFCOMM/TCP transports, chipset detection, and dual-bus MS-CAN/SW-CAN (v0.4)
 - [`docs/specs/android-companion-sync-spec.md`](docs/specs/android-companion-sync-spec.md) — Planned read-only Android companion logger and idempotent SQLite sync (v0.4)
 - [`docs/specs/mcp-app-ui-spec.md`](docs/specs/mcp-app-ui-spec.md) — Interactive MCP App UI dashboard, correlations, and repair diffs (v0.5)
+- [`docs/specs/service-manuals-and-nhtsa-spec.md`](docs/specs/service-manuals-and-nhtsa-spec.md) — Local BYO service manual library, NHTSA recalls/TSBs, masked-VIN vPIC decode, and clean-room profile extensions (v0.6)
 - [`docs/specs/privacy-and-pii-guard-spec.md`](docs/specs/privacy-and-pii-guard-spec.md) — VIN & Bluetooth MAC privacy guard (pre-commit hook, pytest, CI, runtime)
 - [`AGENTS.md`](AGENTS.md) — Repository rules and agent guidelines (expanded via `@AGENTS.md` in `GEMINI.md`, `CLAUDE.md`, and `QWEN.md`)
 
