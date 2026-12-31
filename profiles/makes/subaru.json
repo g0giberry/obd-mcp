@@ -1,0 +1,117 @@
+{
+  "$schema": "../schema.json",
+  "id": "make-subaru",
+  "schema_version": "1.0",
+  "kind": "make",
+  "make": "Subaru",
+  "traits": ["trait-can-11bit", "trait-ssm-can", "trait-wideband-af"],
+  "notes": "Starter make pack for CAN-era Subaru vehicles using SSM-over-CAN (A8 00 <3-byte addr> -> E8 <data>).",
+  "match": {
+    "vin_prefixes": ["JF1", "JF2", "4S3", "4S4"],
+    "protocols": ["ISO 15765-4 (CAN 11/500)"]
+  },
+  "ecus": {
+    "ecm": {
+      "tx_header": "7E0",
+      "rx_header": "7E8",
+      "protocol": "ssm_can",
+      "enhanced_pid_dialect": "ssm_can",
+      "probe_commands": ["A8 00 00 00 08", "A8 00 00 00 1C"]
+    },
+    "tcm": {
+      "tx_header": "7E1",
+      "rx_header": "7E9",
+      "protocol": "ssm_can",
+      "enhanced_pid_dialect": "ssm_can"
+    }
+  },
+  "dtc_overrides": {
+    "P0026": {
+      "description": "Intake Valve Control Solenoid Circuit Range/Performance (Bank 1)",
+      "common_causes": [
+        "Low or dirty engine oil affecting i-AVLS oil pressure",
+        "Leaking or failed Bank 1 i-AVLS oil pressure switch",
+        "Sticking Bank 1 AVLS oil control solenoid"
+      ]
+    },
+    "P0028": {
+      "description": "Intake Valve Control Solenoid Circuit Range/Performance (Bank 2)",
+      "common_causes": [
+        "Low or dirty engine oil affecting i-AVLS oil pressure",
+        "Leaking or failed Bank 2 i-AVLS oil pressure switch",
+        "Sticking Bank 2 AVLS oil control solenoid"
+      ]
+    },
+    "P0442": {
+      "description": "Evaporative Emission System Leak Detected (Small Leak)",
+      "common_causes": [
+        "Corroded/pitted fuel filler neck lip or worn gas cap O-ring",
+        "Rear EVAP canister vent valve stuck open or corroded connector",
+        "Cracked EVAP canister rubber hoses"
+      ]
+    },
+    "P0457": {
+      "description": "Evaporative Emission System Leak Detected (Fuel Cap Loose/Off)",
+      "common_causes": [
+        "Loose or worn gas cap seal",
+        "Rusted/pitted fuel filler neck mating lip or lower filler pipe",
+        "Stuck-open rear EVAP canister vent control solenoid"
+      ]
+    },
+    "P0420": {
+      "description": "Catalyst System Efficiency Below Threshold (Bank 1)",
+      "common_causes": [
+        "Exhaust manifold/flange leaks on boxer exhaust",
+        "Aging catalytic converter or biased O2/A-F sensor"
+      ]
+    }
+  },
+  "watch_presets": {
+    "evap_leak_check": {
+      "description": "Monitor EVAP purge duty cycle, vapor pressure, and fuel trims during leak diagnosis.",
+      "pids": ["RPM", "EVAP_PURGE", "EVAP_VAPOR_PRESSURE", "STFT_B1", "LTFT_B1", "FUEL_LEVEL"],
+      "window_seconds": 45,
+      "interval_ms": 250,
+      "auto_freeze_on_stall": false
+    },
+    "af_cat_health": {
+      "description": "Compare wideband A/F sensor (B1S1) against downstream O2 (B1S2), catalyst temp, and fuel trims.",
+      "pids": ["AF_B1S1", "O2_B1S2", "CAT_TEMP_B1S1", "STFT_B1", "LTFT_B1", "RPM"],
+      "window_seconds": 30,
+      "interval_ms": 250,
+      "auto_freeze_on_stall": false
+    }
+  },
+  "enhanced_pids": [
+    {
+      "id": "ssm_coolant_temp",
+      "name": "SSM Coolant Temperature",
+      "ecu": "ecm",
+      "command": "A8 00 00 00 08",
+      "response_prefix": "E8",
+      "byte_offset": 1,
+      "byte_length": 1,
+      "signed": false,
+      "scale": 1,
+      "offset": -40,
+      "unit": "C",
+      "status": "experimental",
+      "notes": "Common SSM2/SSM-over-CAN coolant temp RAM address; confirm on each target calibration ID."
+    },
+    {
+      "id": "ssm_battery_voltage",
+      "name": "SSM Battery Voltage",
+      "ecu": "ecm",
+      "command": "A8 00 00 00 1C",
+      "response_prefix": "E8",
+      "byte_offset": 1,
+      "byte_length": 1,
+      "signed": false,
+      "scale": 0.08,
+      "offset": 0,
+      "unit": "V",
+      "status": "experimental",
+      "notes": "Common SSM2/SSM-over-CAN battery voltage RAM address; confirm on each target calibration ID."
+    }
+  ]
+}

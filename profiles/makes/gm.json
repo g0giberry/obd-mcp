@@ -1,0 +1,40 @@
+{
+  "$schema": "../schema.json",
+  "id": "make-gm",
+  "schema_version": "1.0",
+  "kind": "make",
+  "make": "GM",
+  "traits": ["trait-can-11bit", "trait-uds-can"],
+  "notes": "Starter make pack for CAN-era GM (Chevrolet / GMC / Buick / Cadillac) vehicles.",
+  "match": {
+    "vin_prefixes": ["1G1", "1G2", "1G3", "1G4", "1G6", "1GC", "1GK", "1GN", "1GT", "2G1", "3G1", "3GC"],
+    "protocols": ["ISO 15765-4 (CAN 11/500)"]
+  },
+  "ecus": {
+    "pcm": {
+      "tx_header": "7E0",
+      "rx_header": "7E8",
+      "protocol": "uds_can",
+      "extended_session_cmd": "10 03",
+      "default_session_cmd": "10 01",
+      "tester_present_cmd": "3E 00",
+      "enhanced_dtc_cmd": "19 02 FF",
+      "enhanced_pid_dialect": "mode22",
+      "probe_commands": ["19 02 FF", "22 F1 90"]
+    },
+    "tcm": {
+      "tx_header": "7E2",
+      "rx_header": "7EA",
+      "protocol": "uds_can"
+    }
+  },
+  "watch_presets": {
+    "idle_stall_baseline": {
+      "description": "General rolling watch preset for GM idle and stall diagnosis.",
+      "pids": ["RPM", "O2_B1S1", "STFT_B1", "LTFT_B1", "MAF", "MODULE_VOLTAGE", "RELATIVE_THROTTLE"],
+      "window_seconds": 30,
+      "interval_ms": 200,
+      "auto_freeze_on_stall": true
+    }
+  }
+}

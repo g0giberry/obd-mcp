@@ -2,12 +2,20 @@
   "$schema": "./schema.json",
   "id": "example-make-model-year-engine",
   "schema_version": "1.0",
+  "kind": "vehicle",
+  "traits": ["trait-can-11bit", "trait-uds-can"],
   "make": "ExampleMake",
   "model": "ExampleModel",
   "years": { "min": 2010, "max": 2015 },
   "engine": "2.0L I4",
   "platform": "Example Platform",
-  "notes": "Copy this template to profiles/<make>/<year>-<make>-<model>.json or ~/.config/obd2-mcp/profiles/.",
+  "notes": "Copy this template to profiles/<make>/<year>-<make>-<model>.json or ~/.config/obd2-mcp/profiles/. Add \"extends\": \"make-<brand>\" to inherit from an OEM make pack.",
+  "quirks": {
+    "o2_upstream": "narrowband",
+    "can_id_bits": 11,
+    "mode09_ecu_name": true,
+    "notes": []
+  },
   "match": {
     "vin_prefixes": ["1EXAMP"],
     "cal_ids": [],
@@ -22,7 +30,8 @@
       "extended_session_cmd": "10 03",
       "default_session_cmd": "10 01",
       "tester_present_cmd": "3E 00",
-      "enhanced_dtc_cmd": "19 02 FF"
+      "enhanced_dtc_cmd": "19 02 FF",
+      "enhanced_pid_dialect": "mode22"
     }
   },
   "dtc_overrides": {},

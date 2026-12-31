@@ -1,0 +1,13 @@
+{
+  "$schema": "../schema.json",
+  "id": "trait-wideband-af",
+  "schema_version": "1.0",
+  "kind": "trait",
+  "notes": "Upstream O2/AF sensor reports wideband lambda via Mode 01 PIDs 0x24/0x34 (AF_B1S1) rather than narrowband 0x14.",
+  "quirks": {
+    "o2_upstream": "wideband",
+    "notes": [
+      "Upstream O2 sensor reports via wideband Mode 01 PIDs 0x24/0x34 (AF_B1S1) instead of narrowband 0x14."
+    ]
+  }
+}

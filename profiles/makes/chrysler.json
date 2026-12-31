@@ -1,0 +1,57 @@
+{
+  "$schema": "../schema.json",
+  "id": "make-chrysler",
+  "schema_version": "1.0",
+  "kind": "make",
+  "make": "Chrysler",
+  "traits": ["trait-can-11bit", "trait-kwp2000-can"],
+  "notes": "Starter make pack for Chrysler / Dodge / Jeep / Ram CAN vehicles.",
+  "match": {
+    "vin_prefixes": ["1C3", "1C4", "1C6", "2C3", "2C4", "1D4", "1D7", "1J4", "3C4", "3C6"],
+    "protocols": ["ISO 15765-4 (CAN 11/500)"]
+  },
+  "ecus": {
+    "pcm": {
+      "tx_header": "7E0",
+      "rx_header": "7E8",
+      "protocol": "kwp2000_can",
+      "extended_session_cmd": "10 92",
+      "default_session_cmd": "10 81",
+      "tester_present_cmd": "3E",
+      "enhanced_dtc_cmd": "18 00 FF 00",
+      "enhanced_pid_dialect": "mode21",
+      "probe_commands": ["18 00 FF 00", "19 02 FF", "22 F1 90"]
+    },
+    "tcm": {
+      "tx_header": "7E1",
+      "rx_header": "7E9",
+      "protocol": "kwp2000_can"
+    }
+  },
+  "dtc_overrides": {
+    "P0456": {
+      "description": "Evaporative Emission System Leak Detected (Very Small Leak)",
+      "common_causes": [
+        "Worn gas cap seal",
+        "Failed ESIM (Evaporative System Integrity Module) switch",
+        "Cracked EVAP purge or vapor hose"
+      ]
+    },
+    "P0441": {
+      "description": "Evaporative Emission System Incorrect Purge Flow",
+      "common_causes": [
+        "Sticking/failed EVAP purge solenoid",
+        "Restricted charcoal canister fresh-air vent"
+      ]
+    }
+  },
+  "watch_presets": {
+    "idle_stall_evap": {
+      "description": "30s rolling watch tuned for Chrysler/FCA hot-idle and EVAP-related stalls.",
+      "pids": ["RPM", "O2_B1S1", "STFT_B1", "EVAP_PURGE", "MODULE_VOLTAGE", "RELATIVE_THROTTLE"],
+      "window_seconds": 30,
+      "interval_ms": 200,
+      "auto_freeze_on_stall": true
+    }
+  }
+}

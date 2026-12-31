@@ -1,0 +1,11 @@
+{
+  "$schema": "../schema.json",
+  "id": "trait-can-11bit",
+  "schema_version": "1.0",
+  "kind": "trait",
+  "notes": "Standard 11-bit ISO 15765-4 CAN addressing (broadcast 7DF).",
+  "quirks": {
+    "can_id_bits": 11,
+    "broadcast_header": "7DF"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "../schema.json",
+  "id": "trait-can-29bit",
+  "schema_version": "1.0",
+  "kind": "trait",
+  "notes": "Extended 29-bit ISO 15765-4 CAN addressing (ATCP priority + 6-hex ATSH; broadcast 18DB33F1).",
+  "quirks": {
+    "can_id_bits": 29,
+    "broadcast_header": "18DB33F1",
+    "notes": [
+      "Uses 29-bit extended CAN addressing (ATCP priority + 6-hex ATSH; broadcast 18DB33F1)."
+    ]
+  }
+}

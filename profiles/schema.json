@@ -2,10 +2,28 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/obd2-mcp/profiles/schema.json",
   "title": "OBD-II Vehicle Profile",
-  "description": "Declarative per-vehicle/make/model diagnostic configuration for obd2-mcp.",
+  "description": "Declarative reusable trait, make, and per-vehicle diagnostic configuration for obd2-mcp.",
   "type": "object",
-  "required": ["id", "schema_version", "make", "model", "years"],
+  "required": ["id", "schema_version"],
   "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": { "kind": { "const": "make" } },
+        "required": ["kind"]
+      },
+      "then": { "required": ["make"] }
+    },
+    {
+      "if": {
+        "not": {
+          "properties": { "kind": { "enum": ["trait", "make"] } },
+          "required": ["kind"]
+        }
+      },
+      "then": { "required": ["make", "model", "years"] }
+    }
+  ],
   "properties": {
     "$schema": { "type": "string" },
     "id": {
@@ -16,6 +34,24 @@
     "schema_version": {
       "type": "string",
       "const": "1.0"
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["trait", "make", "vehicle"],
+      "description": "Profile tier: reusable protocol/capability trait, OEM make pack, or specific vehicle profile (default)."
+    },
+    "extends": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9.]+)*$",
+      "description": "Optional single parent profile ID (typically a make pack)."
+    },
+    "traits": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9.]+)*$"
+      },
+      "description": "Optional reusable trait pack IDs merged in order before this profile."
     },
     "make": { "type": "string", "minLength": 1 },
     "model": { "type": "string", "minLength": 1 },
@@ -40,6 +76,26 @@
     "engine": { "type": "string" },
     "platform": { "type": "string" },
     "notes": { "type": "string" },
+    "quirks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "o2_upstream": {
+          "type": "string",
+          "enum": ["narrowband", "wideband", "mixed"]
+        },
+        "can_id_bits": {
+          "type": "integer",
+          "enum": [11, 29]
+        },
+        "broadcast_header": {
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f]{3}$|^[0-9A-Fa-f]{8}$"
+        },
+        "mode09_ecu_name": { "type": "boolean" },
+        "notes": { "type": "array", "items": { "type": "string" } }
+      }
+    },
     "match": {
       "type": "object",
       "additionalProperties": false,
@@ -55,19 +111,24 @@
       "type": "object",
       "additionalProperties": {
         "type": "object",
-        "required": ["tx_header", "rx_header"],
         "additionalProperties": false,
         "properties": {
           "tx_header": { "type": "string", "pattern": "^[0-9A-Fa-f]{3}$|^[0-9A-Fa-f]{8}$" },
           "rx_header": { "type": "string", "pattern": "^[0-9A-Fa-f]{3}$|^[0-9A-Fa-f]{8}$" },
           "protocol": {
             "type": "string",
-            "enum": ["iso15765_can", "kwp2000_can", "uds_can", "ms_can", "sw_can"]
+            "enum": ["iso15765_can", "kwp2000_can", "uds_can", "uds_29bit", "ssm_can", "ms_can", "sw_can"]
           },
           "extended_session_cmd": { "type": "string" },
           "default_session_cmd": { "type": "string" },
           "tester_present_cmd": { "type": "string" },
           "enhanced_dtc_cmd": { "type": "string" },
+          "enhanced_pid_dialect": {
+            "type": "string",
+            "enum": ["mode22", "mode21", "ssm_can", "none"]
+          },
+          "requires_rx_filter": { "type": "boolean" },
+          "probe_commands": { "type": "array", "items": { "type": "string" } },
           "notes": { "type": "string" }
         }
       }
@@ -112,12 +173,27 @@
           "ecu": { "type": "string" },
           "command": { "type": "string" },
           "response_prefix": { "type": "string" },
-          "byte_offset": { "type": "integer", "minimum": 0 },
+          "byte_offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Byte offset relative to the start of the full response payload (including response_prefix)."
+          },
           "byte_length": { "type": "integer", "minimum": 1, "maximum": 4 },
+          "bit_offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "MSB-first bit offset relative to payload bytes after response_prefix."
+          },
+          "bit_length": { "type": "integer", "minimum": 1, "maximum": 32 },
+          "endianness": { "type": "string", "enum": ["big", "little"] },
           "signed": { "type": "boolean" },
           "scale": { "type": "number" },
           "offset": { "type": "number" },
           "unit": { "type": "string" },
+          "enum_map": {
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+          },
           "status": { "type": "string", "enum": ["verified", "experimental", "planned"] },
           "notes": { "type": "string" }
         }

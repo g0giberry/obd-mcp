@@ -1,0 +1,19 @@
+{
+  "$schema": "../schema.json",
+  "id": "trait-ssm-can",
+  "schema_version": "1.0",
+  "kind": "trait",
+  "notes": "Subaru Select Monitor (SSM) over CAN: A8 00 <3-byte addr> -> E8 <data>.",
+  "quirks": {
+    "notes": [
+      "Uses Subaru Select Monitor (SSM) over CAN: A8 00 <3-byte addr> -> E8 <data>."
+    ]
+  },
+  "ecus": {
+    "ecm": {
+      "protocol": "ssm_can",
+      "enhanced_pid_dialect": "ssm_can",
+      "probe_commands": ["A8 00 00 00 08", "A8 00 00 00 1C"]
+    }
+  }
+}

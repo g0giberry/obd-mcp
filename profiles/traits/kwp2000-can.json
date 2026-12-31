@@ -1,0 +1,23 @@
+{
+  "$schema": "../schema.json",
+  "id": "trait-kwp2000-can",
+  "schema_version": "1.0",
+  "kind": "trait",
+  "notes": "KWP2000-over-CAN diagnostic defaults (Service 18 DTCs, Service 21 ReadDataByLocalIdentifier).",
+  "quirks": {
+    "notes": [
+      "Uses KWP2000-over-CAN (Service 18 DTCs, Service 21 ReadDataByLocalIdentifier)."
+    ]
+  },
+  "ecus": {
+    "pcm": {
+      "protocol": "kwp2000_can",
+      "extended_session_cmd": "10 92",
+      "default_session_cmd": "10 81",
+      "tester_present_cmd": "3E",
+      "enhanced_dtc_cmd": "18 00 FF 00",
+      "enhanced_pid_dialect": "mode21",
+      "probe_commands": ["18 00 FF 00", "21 00"]
+    }
+  }
+}
