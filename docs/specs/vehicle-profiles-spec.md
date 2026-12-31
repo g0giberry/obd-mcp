@@ -53,7 +53,7 @@ Merge behavior:
 - **`dtc_overrides`:** OEM/engine-specific DTC descriptions, `common_causes`, and `diagnostic_steps`.
 - **`watch_presets`:** Named rolling-watch presets usable via `obd_start_watch(preset="...")`.
 - **`enhanced_pids`:** Declarative read-only Mode `21`/`22`/SSM-over-CAN definitions supporting byte slicing (`byte_offset`, `byte_length`, `endianness`) **or** bit slicing (`bit_offset`, `bit_length`), `signed`, `scale`, `offset`, `unit`, `enum_map`, optional `verified_cal_ids`, and `status` (`"verified" | "experimental" | "planned"`). When `verified_cal_ids` is set on a `"verified"` entry and the connected vehicle's Cal IDs do not intersect it, `read_enhanced_pids()` downgrades the entry's effective status to `"experimental"` (skipped by default unless `include_experimental=True`).
-- **`actuators` (v0.3):** Whitelisted bidirectional controls (`status`: `"verified" | "planned"`). `obd_save_vehicle_profile` refuses to save actuators marked `"verified"`.
+- **`actuators` (v0.3):** Whitelisted bidirectional controls (`status`: `"verified" | "planned"`). Supports optional `tool` domain tags, `value_encoding` / `value_map` hex encoding for `{value}` placeholders, `engine_state` (including `koeo_crank`), pre-flight vs. mid-test `safety_bounds`, and mandatory per-ECU `verified_cal_ids` for live execution. `obd_save_vehicle_profile` refuses to save actuators marked `"verified"` and enforces the static per-field command allowlist (`2F`/`30`, `31 01`/`03`/`02`, non-programming `10`) and ABS/SRS/EPS ECU exclusions.
 - **`known_issues`:** Symptom → suspects → recommended diagnostic checks.
 
 ## Onboarding a New Vehicle

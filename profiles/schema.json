@@ -214,15 +214,43 @@
           "id": { "type": "string" },
           "name": { "type": "string" },
           "ecu": { "type": "string" },
-          "kind": { "type": "string", "enum": ["io_control", "routine_control"] },
+          "kind": {
+            "type": "string",
+            "enum": ["io_control", "routine_control"],
+            "description": "Execution primitive; defaults to 'io_control' when omitted."
+          },
+          "tool": {
+            "type": "string",
+            "description": "Optional canonical MCP tool name this actuator backs (enforces domain isolation for generic tools like obd_test_bcm_actuator or obd_test_trans_solenoid)."
+          },
           "session_cmd": { "type": "string" },
           "control_cmd_template": { "type": "string" },
           "release_cmd": { "type": "string" },
           "routine_status_cmd": { "type": "string" },
           "routine_stop_cmd": { "type": "string" },
+          "value_encoding": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Optional linear encoding for numeric arguments substituted into {value} in control_cmd_template: raw = round(value * scale + offset).",
+            "properties": {
+              "scale": { "type": "number" },
+              "offset": { "type": "number" },
+              "byte_length": { "type": "integer", "minimum": 1, "maximum": 4 },
+              "endianness": { "type": "string", "enum": ["big", "little"] },
+              "signed": { "type": "boolean" }
+            }
+          },
+          "value_map": {
+            "type": "object",
+            "description": "Optional mapping of discrete inputs (e.g. 'true'/'false', 'low'/'high', '1'..'8', 'B1S1') to hex bytes substituted for {value} in control_cmd_template.",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9A-Fa-f]{2}(?: [0-9A-Fa-f]{2})*$"
+            }
+          },
           "engine_state": {
             "type": "string",
-            "enum": ["koeo_only", "running_idle", "running_warm_idle", "any_stationary"]
+            "enum": ["koeo_only", "koeo_crank", "running_idle", "running_warm_idle", "any_stationary"]
           },
           "max_duration_s": { "type": "number", "minimum": 1, "maximum": 30 },
           "cooldown_s": { "type": "number", "minimum": 0, "maximum": 600 },
@@ -230,8 +258,14 @@
           "max_value": { "type": "number" },
           "min_coolant_c": { "type": "number" },
           "max_coolant_c": { "type": "number" },
-          "min_voltage_v": { "type": "number" },
-          "max_voltage_v": { "type": "number" },
+          "min_voltage_v": {
+            "type": "number",
+            "description": "Pre-flight minimum voltage bound (use safety_bounds.min_voltage_v for the live mid-test watchdog floor)."
+          },
+          "max_voltage_v": {
+            "type": "number",
+            "description": "Pre-flight maximum voltage bound (use safety_bounds.max_voltage_v for the live mid-test watchdog ceiling)."
+          },
           "monitor_pids": { "type": "array", "items": { "type": "string" } },
           "required_sensors": { "type": "array", "items": { "type": "string" } },
           "safety_bounds": {
@@ -239,7 +273,14 @@
             "additionalProperties": false,
             "properties": {
               "min_evap_vapor_kpa": { "type": "number" },
-              "max_voltage_v": { "type": "number" },
+              "min_voltage_v": {
+                "type": "number",
+                "description": "Live mid-test minimum voltage watchdog floor (e.g. 9.0 V for koeo_crank starter sag)."
+              },
+              "max_voltage_v": {
+                "type": "number",
+                "description": "Live mid-test maximum voltage watchdog ceiling (e.g. 15.2 V for alternator control)."
+              },
               "min_rpm": { "type": "number" },
               "max_rpm": { "type": "number" },
               "max_pulses_per_session": { "type": "integer", "minimum": 1 }
@@ -248,8 +289,9 @@
           "unit": { "type": "string" },
           "verified_cal_ids": {
             "type": "array",
+            "minItems": 1,
             "items": { "type": "string", "minLength": 1 },
-            "description": "Calibration IDs on which this actuator has been live-verified."
+            "description": "Calibration IDs on which this actuator has been live-verified. Mandatory for live execution by ActuatorGuard on all status='verified' actuators (populated out-of-band by obd2-promote-actuator or manual edit)."
           },
           "status": { "type": "string", "enum": ["verified", "planned"] },
           "notes": { "type": "string" }
