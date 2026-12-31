@@ -27,18 +27,18 @@
 - [x] Starter Make Packs for Chrysler, Subaru, Ford, GM, Toyota, and Honda (including reusable `trait-can-29bit`)
 
 ## v0.3 — Guarded Bidirectional Diagnostics (Next)
-*Spec:* [`docs/specs/bidirectional-safety-spec.md`](docs/specs/bidirectional-safety-spec.md)
+*Spec:* [`docs/specs/bidirectional-safety-spec.md`](docs/specs/bidirectional-safety-spec.md) · [`docs/specs/bidirectional-diagnostics-spec.md`](docs/specs/bidirectional-diagnostics-spec.md)
 - [ ] `ActuatorGuard` context manager implementing [`docs/specs/bidirectional-safety-spec.md`](docs/specs/bidirectional-safety-spec.md)
-- [ ] KWP2000/UDS diagnostic session lifecycle (`10 92`/`10 03`) with background `3E` TesterPresent keepalive and guaranteed `finally` release
-- [ ] Whitelisted bidirectional test tools (enabled only for `status: "verified"` profile actuators):
-  - `obd_test_evap_purge` (duty cycle step test while logging `EVAP_VAPOR_PRESSURE` + `STFT`)
-  - `obd_test_cooling_fan` (low/high relay test while logging `MODULE_VOLTAGE` + `RPM`)
-  - `obd_test_idle_rpm` (park-only stepped idle RPM recovery test)
-  - `obd_test_throttle_sweep` (KOEO-only `RPM == 0` butterfly & dual-TPS tracking sweep)
+- [ ] KWP2000/UDS session lifecycle (`10 92`/`10 03`, Service `31` routines `31 01`/`03`/`02`) with background `3E` TesterPresent keepalive and guaranteed `finally` release
+- [ ] Three execution primitives (`io_control`, composite closed-loop tests, `routine_control`) with automatic before/during/after `monitor_pids` tracing
+- [ ] Tiered whitelisted diagnostic tools ([`docs/specs/bidirectional-diagnostics-spec.md`](docs/specs/bidirectional-diagnostics-spec.md), enabled only for `status: "verified"` profile actuators):
+  - **Tier 1 Core:** `obd_test_evap_purge`, `obd_test_evap_vent`, `obd_test_evap_seal`, `obd_test_cooling_fan`, `obd_test_idle_rpm`, `obd_test_throttle_sweep`, `obd_test_injector_cut`, `obd_test_cylinder_balance`, `obd_test_fuel_pump`
+  - **Tier 2 Expanded:** lambda step, O2 heater, EGR, secondary air, VVT solenoid, intake/TGV/wastegate, alternator control, A/C clutch, thermal actuators, guarded KOEO injector pulse
+  - **Tier 3 Routines & Low-Risk:** KOEO transmission solenoid electrical check, low-risk BCM actuators, Service `31` relative compression / self-test / throttle relearn / adaptive reset
 - [ ] SQLite audit table logging every actuator invocation, bounds check, and before/during/after trace
 
 ## v0.4 — Expanded Adapter & Bus Support
-*Spec:* [`docs/specs/adapters-and-buses-spec.md`](docs/specs/adapters-and-buses-spec.md)
+*Spec:* [`docs/specs/adapters-and-buses-spec.md`](docs/specs/adapters-and-buses-spec.md) · [`docs/specs/android-companion-sync-spec.md`](docs/specs/android-companion-sync-spec.md)
 - [x] Native BLE transport via optional `bleak` (`uv sync --extra ble`) with GATT UUID matrix & generic fallback
 - [x] Cross-platform USB serial discovery (`comports()`) with auto-baudrate negotiation & `port@baud` syntax
 - [x] Smart `transport="auto"` routing, saved default adapter (`~/.config/obd2-mcp/adapter.json`), and adapter chipset detection (`ATI`/`STI`/`AT@1`/`ATAL`)

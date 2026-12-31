@@ -209,16 +209,37 @@
           "id": { "type": "string" },
           "name": { "type": "string" },
           "ecu": { "type": "string" },
+          "kind": { "type": "string", "enum": ["io_control", "routine_control"] },
           "session_cmd": { "type": "string" },
           "control_cmd_template": { "type": "string" },
           "release_cmd": { "type": "string" },
+          "routine_status_cmd": { "type": "string" },
+          "routine_stop_cmd": { "type": "string" },
           "engine_state": {
             "type": "string",
-            "enum": ["koeo_only", "running_idle", "any_stationary"]
+            "enum": ["koeo_only", "running_idle", "running_warm_idle", "any_stationary"]
           },
           "max_duration_s": { "type": "number", "minimum": 1, "maximum": 30 },
+          "cooldown_s": { "type": "number", "minimum": 0, "maximum": 600 },
           "min_value": { "type": "number" },
           "max_value": { "type": "number" },
+          "min_coolant_c": { "type": "number" },
+          "max_coolant_c": { "type": "number" },
+          "min_voltage_v": { "type": "number" },
+          "max_voltage_v": { "type": "number" },
+          "monitor_pids": { "type": "array", "items": { "type": "string" } },
+          "required_sensors": { "type": "array", "items": { "type": "string" } },
+          "safety_bounds": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "min_evap_vapor_kpa": { "type": "number" },
+              "max_voltage_v": { "type": "number" },
+              "min_rpm": { "type": "number" },
+              "max_rpm": { "type": "number" },
+              "max_pulses_per_session": { "type": "integer", "minimum": 1 }
+            }
+          },
           "unit": { "type": "string" },
           "status": { "type": "string", "enum": ["verified", "planned"] },
           "notes": { "type": "string" }

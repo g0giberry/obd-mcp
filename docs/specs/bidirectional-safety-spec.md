@@ -1,6 +1,8 @@
 # Bidirectional Controls Safety Specification (`ActuatorGuard`, Planned v0.3)
 
-Bidirectional actuator tests (KWP2000 Service `30` / UDS Service `2F` / Routine Control `31` / OEM active tests) command live vehicle hardware. This specification defines the mandatory defense-in-depth safety architecture that must be enforced **in code** before any actuator tool is enabled.
+Bidirectional actuator tests (KWP2000 Service `30` / UDS Service `2F` / Routine Control `31` / OEM active tests) command live vehicle hardware. This specification defines the mandatory defense-in-depth safety architecture (`ActuatorGuard`) that must be enforced **in code** before any actuator tool is enabled.
+
+For the whitelisted MCP tool catalog, execution primitives, closed-loop health metrics, and profile schema extensions governed by this safety contract, see [`docs/specs/bidirectional-diagnostics-spec.md`](bidirectional-diagnostics-spec.md).
 
 ## Core Principles
 1. **Allowlist only:** No arbitrary raw actuator writes. Every bidirectional command must come from a narrow, purpose-built MCP tool backed by a matched vehicle profile entry with `"status": "verified"`.
@@ -15,6 +17,9 @@ The following capabilities are permanently out of scope and must **never** be ex
 - **ECU flashing or reprogramming** (Services `34`, `36`, `37`).
 - **Arbitrary raw actuator commands** (generic Service `2F`/`30`/`31` passthrough).
 - **Ignition/spark cut tests:** Cylinder power-balance tests must cut the **fuel injector** only, never ignition spark (cutting spark dumps unburned fuel into a hot catalytic converter and risks catalyst damage).
+- **Running-engine transmission hydraulic/gear actuation:** Transmission solenoid checks are restricted strictly to `koeo_only` electrical click/current verification with `RPM == 0` (zero hydraulic line pressure).
+- **Stationary DPF regeneration:** Exhaust reaches ~600 °C+ during forced regeneration, creating a severe fire hazard.
+- **Ignition timing advance overrides:** Risk of knock/detonation and engine damage.
 - **Any test while the vehicle is moving** (`SPEED != 0 km/h`).
 
 ## Mandatory Pre-Flight Interlocks
@@ -25,17 +30,21 @@ Before opening an extended diagnostic session, `ActuatorGuard` must verify:
    - For **RAM-addressed protocols** (such as Subaru SSM-over-CAN), an **exact `cal_id` match** is mandatory because memory addresses can shift across ROM revisions.
    - `obd_save_vehicle_profile` enforces in code that automated onboarding can never save an actuator with `"status": "verified"`.
 3. **Stationary check (fail-closed):** Live `SPEED` (`010D`) reads `0 km/h`. If speed cannot be read, **abort**.
-4. **Engine-state gate:** Live `RPM` (`010C`) satisfies the actuator's `engine_state`:
-   - `koeo_only`: requires `RPM == 0` (e.g., throttle sweep, fuel pump prime, EVAP vent seal).
-   - `running_idle`: requires `400 <= RPM <= 1200` (e.g., EVAP purge step, idle RPM step, single-cylinder injector cut).
-   - `any_stationary`: any RPM while `SPEED == 0` (e.g., cooling fan relay).
-5. **Thermal & electrical sanity bounds:**
-   - Default abort if `COOLANT_TEMP` (`0105`) `> 110 °C` (configurable per actuator).
-   - Default abort if `MODULE_VOLTAGE` (`0142` or `ATRV`) `< 11.5 V` (configurable per actuator).
+4. **Engine-state gate:** Live `RPM` (`010C`) — and `COOLANT_TEMP` (`0105`) where required — satisfies the actuator's `engine_state`:
+   - `koeo_only`: requires `RPM == 0` (e.g., throttle sweep, fuel pump prime, EVAP vent seal, KOEO injector pulse, KOEO transmission solenoid click).
+   - `running_idle`: requires `400 <= RPM <= 1200` (e.g., EVAP purge step, idle RPM step, alternator voltage step, A/C clutch).
+   - `running_warm_idle`: requires `400 <= RPM <= 1200` **and** `COOLANT_TEMP >= min_coolant_c` (default `70 °C`) (e.g., injector cut / cylinder balance, lambda step, EGR step, secondary air, VVT solenoid).
+   - `any_stationary`: any RPM while `SPEED == 0` (e.g., cooling fan relay, low-risk BCM outputs).
+   - When a verified gear-position enhanced PID is available for `running_idle` / `running_warm_idle` tests, verify the transmission is in Park or Neutral.
+5. **Thermal, electrical & closed-loop sensor sanity bounds:**
+   - Default abort if `COOLANT_TEMP` (`0105`) `> 110 °C` (configurable per actuator via `max_coolant_c`; minimum via `min_coolant_c`).
+   - Default abort if `MODULE_VOLTAGE` (`0142` or `ATRV`) `< 11.5 V` (configurable per actuator via `min_voltage_v` / `max_voltage_v`).
+   - **Closed-loop sensor fail-closed:** Every sensor listed in `required_sensors` must return a valid live reading pre-flight (e.g., `EVAP_VAPOR_PRESSURE` for EVAP vacuum pull-down, `FUEL_RAIL_PRESSURE` for KOEO injector pulse, `MODULE_VOLTAGE` for alternator step).
 6. **Hard parameter & duration clamps:**
-   - Requested target value is clamped to `[min_value, max_value]` (e.g., EVAP purge capped at `60%`, idle step capped at `2000 rpm`).
+   - Requested target value is clamped to `[min_value, max_value]` (e.g., EVAP purge capped at `60%`, idle step capped at `2000 rpm`, alternator setpoint clamped to `[12.8 V, 14.6 V]`).
    - Duration is clamped to `[1, min(max_duration_s, 30)]`.
-7. **Per-actuator cooldown:** Enforce a minimum cooldown window between repeated invocations of the same actuator (preventing relay hammering, solenoid overheating, or catalyst stress).
+   - **Hydro-lock lockout (KOEO injector pulse):** Enforce a hard millisecond pulse-width cap and `safety_bounds.max_pulses_per_session` per cylinder (default `1`) with a mandatory cooldown lockout.
+7. **Per-actuator cooldown:** Enforce a minimum cooldown window (`cooldown_s`) between repeated invocations of the same actuator (preventing relay hammering, solenoid overheating, or catalyst stress).
 8. **Dry-run mode (`dry_run=True`):** Execute every interlock, profile lookup, and parameter clamp, then return the exact command sequence that *would* be sent without transmitting any control frames.
 
 ## Session Lifecycle, Dead-Man's Switch & Mid-Test Watchdog
@@ -46,24 +55,27 @@ Before opening an extended diagnostic session, `ActuatorGuard` must verify:
 4. **Heartbeat failsafe (dead-man's switch):** Send `tester_present_cmd` (`3E` / `3E 00`) every ~1.5–2.0s while the control is active. Even if Bluetooth drops, the process crashes, or the adapter is unplugged, standard KWP2000/UDS ECUs cancel active overrides automatically within ~3–5s when TesterPresent stops.
 5. **Live mid-test abort watchdog:** While polling sensors during the active window:
    - If `SPEED > 0 km/h` (vehicle begins moving), **immediately release and abort**.
-   - If `RPM` drops/spikes outside safe bounds for the test's `engine_state`, **immediately release and abort**.
-   - If `MODULE_VOLTAGE` falls below the floor threshold, **immediately release and abort**.
+   - If `RPM` drops/spikes outside safe bounds for the test's `engine_state` (or `safety_bounds.min_rpm` / `safety_bounds.max_rpm`), **immediately release and abort**.
+   - If `MODULE_VOLTAGE` falls below `min_voltage_v` (or exceeds `safety_bounds.max_voltage_v`, e.g., `<= 15.2 V` for alternator control), **immediately release and abort**.
+   - If `EVAP_VAPOR_PRESSURE` drops below `safety_bounds.min_evap_vapor_kpa`, **immediately release and abort**.
 6. **Guaranteed cleanup (`try / finally`):**
-   - Send `release_cmd` (Return Control to ECU).
+   - Send `release_cmd` (Return Control to ECU) or `routine_stop_cmd` (`31 02`) if a Service `31` routine is active.
    - Send `default_session_cmd` (`10 81` or `10 01`).
    - Restore broadcast header (`ATSH 7DF` for 11-bit; `ATCP <prio>` + `ATSH <addr>` defaulting to `18DB33F1` for 29-bit) and clear `ATCRA` if set.
 
-## Planned Whitelisted Tools (v0.3)
-- `obd_test_evap_purge(duty_pct, duration_s, confirm=False, dry_run=False)`
-- `obd_test_evap_vent(sealed=True, duration_s=15, confirm=False, dry_run=False)`
-- `obd_test_cooling_fan(speed="low", duration_s=8, confirm=False, dry_run=False)`
-- `obd_test_idle_rpm(target_rpm, duration_s=10, confirm=False, dry_run=False)`
-- `obd_test_throttle_sweep(duration_s=6, confirm=False, dry_run=False)`
-- `obd_test_injector_cut(cylinder, duration_s=3, confirm=False, dry_run=False)` *(fuel injector only, never spark)*
+### Service `31` Routine Control Lifecycle
+For `kind: "routine_control"` entries:
+1. Execute the same pre-flight interlocks and enter the extended session.
+2. Send `control_cmd_template` (`31 01 <routine_id>`) to start the routine.
+3. Poll `routine_status_cmd` (`31 03 <routine_id>`) while maintaining `TesterPresent` (`3E`) and enforcing the live watchdog and hard timeout.
+4. On abort, timeout, or exception, send `routine_stop_cmd` (`31 02 <routine_id>`) in `finally`, then exit to default session and restore broadcast headers.
+
+## Governed Tool Catalog
+The whitelisted MCP tools, execution primitives, closed-loop telemetry pairings, and rollout tiers governed by this safety contract are defined in [`docs/specs/bidirectional-diagnostics-spec.md`](bidirectional-diagnostics-spec.md).
 
 ## SQLite Audit Logging
 Every invocation (`allowed`, `dry_run`, `aborted`, or `failed`) must record an audit entry in SQLite containing:
-- Timestamp, VIN, `cal_id`, profile ID, and actuator ID
+- Timestamp, VIN, `cal_id`, profile ID, actuator ID, and primitive `kind` (`io_control` | `routine_control`)
 - Requested vs. clamped parameters and duration
 - Pre-flight sensor snapshot (`SPEED`, `RPM`, `COOLANT_TEMP`, `MODULE_VOLTAGE`)
 - Outcome (`ok` | `dry_run` | `aborted` | `failed`) and abort reason (if any)

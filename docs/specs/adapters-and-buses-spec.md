@@ -1,6 +1,8 @@
-# Expanded Adapter & Bus Support Specification (v0.4)
+# Expanded Adapter & Bus Support Specification (v0.4 — Shipped)
 
-This specification defines multi-adapter support across Bluetooth Low Energy (BLE), Classic Bluetooth RFCOMM, cross-platform USB Serial with auto-baudrate, Wi-Fi/TCP bridges, adapter chipset capability detection, dual-bus CAN switching (MS-CAN / SW-CAN), and optional headless Android drive logging with SQLite sync.
+This specification defines multi-adapter support across Bluetooth Low Energy (BLE), Classic Bluetooth RFCOMM, cross-platform USB Serial with auto-baudrate, Wi-Fi/TCP bridges, adapter chipset capability detection, and dual-bus CAN switching (MS-CAN / SW-CAN).
+
+For the planned headless Android companion logger and SQLite sync workflow, see [`docs/specs/android-companion-sync-spec.md`](android-companion-sync-spec.md).
 
 ## 1. Transports & Smart `transport="auto"` Resolution
 Supported transports: `macos_rfcomm`, `ble`, `serial`, `tcp`, and `mock`.
@@ -49,9 +51,3 @@ Supported transports: `macos_rfcomm`, `ble`, `serial`, `tcp`, and `mock`.
   - Refuses `ms_can` / `sw_can` on non-STN adapters with a clear `TransportError` instead of sending unsupported STN commands.
   - On STN adapters, sends `STP 53` (`ms_can`) or `STP 61` (`sw_can`) before setting headers and **always restores `ATSP0`** in `finally`.
 - **Read-only boundary:** Body, TIPM, ABS, and SRS modules remain strictly **read-only**. Bidirectional control on ABS/SRS stays permanently excluded per `docs/specs/bidirectional-safety-spec.md`.
-
-## 6. Optional Android Companion Logger & SQLite Sync *(Planned)*
-- **Goal:** Capture long or intermittent drives (e.g., cold-start or post-refuel stalls) without bringing a laptop in the car, then import the logs into `obd2-mcp` for analysis.
-- **Storage compatibility:** Uses the same logical session model (`sessions` + `trace_samples`) as `src/obd2_mcp/storage.py`, plus an optional unique `external_uid` column for idempotent sync.
-- **Sync workflow:** Import command/MCP tool validates schema, deduplicates by `external_uid` (or `(vin, created_at, kind)` fallback), attaches the matched vehicle profile, and stores records in `~/.local/share/obd2-mcp/history.db`.
-- **Safety:** The companion logger is strictly read-only (no DTC clearing, no raw writes, no actuator control).
