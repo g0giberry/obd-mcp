@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OBD-II Diagnostics Dashboard</title>
+    <style>/*__INLINE_CSS__*/</style>
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="app-header">
+        <div class="brand-group">
+          <div class="brand-dot" id="conn-dot" aria-hidden="true"></div>
+          <div>
+            <h1 class="brand-title">OBD-II Diagnostics</h1>
+            <div class="brand-subtitle" id="header-subtitle">Connecting to host…</div>
+          </div>
+        </div>
+        <div class="header-actions" id="header-actions">
+          <button type="button" class="btn btn-secondary btn-sm hidden" id="btn-attach-context" title="Attach current diagnostic view summary to your next message">
+            Attach to Chat
+          </button>
+          <button type="button" class="btn btn-primary btn-sm hidden" id="btn-ask-assistant" title="Send a diagnostic analysis prompt to the assistant">
+            Ask Assistant
+          </button>
+        </div>
+      </header>
+
+      <nav class="tab-bar" role="tablist" aria-label="Diagnostic Views">
+        <button type="button" class="tab-btn active" role="tab" data-view="live" aria-selected="true">
+          Live &amp; Watch
+        </button>
+        <button type="button" class="tab-btn" role="tab" data-view="correlation" aria-selected="false">
+          Correlation Plots
+        </button>
+        <button type="button" class="tab-btn" role="tab" data-view="diff" aria-selected="false">
+          Repair Diff
+        </button>
+      </nav>
+
+      <div id="status-toast" class="status-toast hidden" role="status" aria-live="polite"></div>
+
+      <main class="view-container">
+        <section id="view-live" class="view-panel active" role="tabpanel"></section>
+        <section id="view-correlation" class="view-panel" role="tabpanel"></section>
+        <section id="view-diff" class="view-panel" role="tabpanel"></section>
+      </main>
+    </div>
+    <script>/*__INLINE_JS__*/</script>
+  </body>
+</html>

@@ -138,39 +138,113 @@ class DiagnosticStore:
                 )
             return session_id
 
-    def list_sessions(self, limit: int = 20) -> list[dict[str, Any]]:
+    def save_mode06(
+        self,
+        mode06_result: dict[str, Any],
+        vin: str | None = None,
+        transport: str | None = None,
+        label: str | None = None,
+    ) -> int:
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO sessions (kind, label, vin, transport, created_at, summary_json)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                ("mode06", label, vin, transport, time.time(), json.dumps(mode06_result)),
+            )
+            return int(cur.lastrowid)
+
+    def list_sessions(
+        self,
+        limit: int = 20,
+        vin: str | None = None,
+        kind: str | None = None,
+    ) -> list[dict[str, Any]]:
         clamped = max(1, min(200, int(limit)))
+        clauses: list[str] = []
+        params: list[Any] = []
+        if vin:
+            clauses.append("vin = ?")
+            params.append(str(vin))
+        if kind:
+            clauses.append("kind = ?")
+            params.append(str(kind))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(clamped)
         with self._connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT id, kind, label, vin, transport, created_at, summary_json
                 FROM sessions
+                {where}
                 ORDER BY id DESC
                 LIMIT ?
                 """,
-                (clamped,),
+                params,
             ).fetchall()
         out: list[dict[str, Any]] = []
         for row in rows:
             summary = json.loads(row["summary_json"])
+            row_kind = row["kind"]
+            preview: dict[str, Any] = {
+                "stored_dtcs": [d["code"] for d in summary.get("dtcs", {}).get("stored", [])]
+                if isinstance(summary.get("dtcs"), dict)
+                else None,
+                "pids": list(summary.get("stats", {}).keys())
+                if row_kind == "trace"
+                else None,
+                "sample_count": summary.get("sample_count")
+                if row_kind == "trace"
+                else None,
+            }
+            if row_kind == "snapshot":
+                preview["pending_dtcs"] = (
+                    [d["code"] for d in summary.get("dtcs", {}).get("pending", [])]
+                    if isinstance(summary.get("dtcs"), dict)
+                    else None
+                )
+                preview["has_mode06"] = bool(summary.get("mode06"))
+                sensors = summary.get("sensors")
+                if isinstance(sensors, dict) and sensors:
+                    first_ecu = sensors.get("7E8") or next(iter(sensors.values()))
+                    preview["sensor_count"] = len(first_ecu) if isinstance(first_ecu, dict) else 0
+                else:
+                    preview["sensor_count"] = 0
+                matched = summary.get("matched_profile")
+                preview["vehicle"] = matched.get("name") if isinstance(matched, dict) else None
+            elif row_kind == "trace":
+                preview["duration_seconds"] = summary.get("duration_seconds")
+                preview["trigger"] = summary.get("trigger")
+            elif row_kind == "mode06":
+                results = summary.get("results") or {}
+                test_count = 0
+                failed_tests: list[str] = []
+                if isinstance(results, dict):
+                    for recs in results.values():
+                        if not isinstance(recs, list):
+                            continue
+                        for r in recs:
+                            if not isinstance(r, dict):
+                                continue
+                            test_count += 1
+                            if r.get("passed") is False:
+                                label_parts = [
+                                    f"{r.get('mid', '')}/{r.get('tid', '')}".strip("/"),
+                                    str(r.get("mid_name") or "").strip(),
+                                ]
+                                failed_tests.append(" ".join(p for p in label_parts if p))
+                preview["test_count"] = test_count
+                preview["failed_count"] = len(failed_tests)
+                preview["failed_tests"] = failed_tests
             out.append({
                 "id": row["id"],
-                "kind": row["kind"],
+                "kind": row_kind,
                 "label": row["label"],
                 "vin": row["vin"],
                 "transport": row["transport"],
                 "created_at": row["created_at"],
-                "preview": {
-                    "stored_dtcs": [d["code"] for d in summary.get("dtcs", {}).get("stored", [])]
-                    if isinstance(summary.get("dtcs"), dict)
-                    else None,
-                    "pids": list(summary.get("stats", {}).keys())
-                    if row["kind"] == "trace"
-                    else None,
-                    "sample_count": summary.get("sample_count")
-                    if row["kind"] == "trace"
-                    else None,
-                },
+                "preview": preview,
             })
         return out
 

@@ -14,3 +14,5 @@ bin/rfcomm-bridge
 *.db-shm
 *.sqlite*
 .env
+node_modules/
+ui/node_modules/

@@ -47,11 +47,11 @@
 - [x] Smart `transport="auto"` routing, saved default adapter (`~/.config/obd2-mcp/adapter.json`), and adapter chipset detection (`ATI`/`STI`/`AT@1`/`ATAL`)
 - [x] Dual-bus adapter support (OBDLink EX / MX+ / vLinker STN `STP 53` MS-CAN & `STP 61` SW-CAN with guaranteed `ATSP0` restore)
 
-## v0.5 — Interactive UI (Antigravity MCP App)
+## v0.5 — Interactive UI (Antigravity MCP App) (Shipped)
 *Spec:* [`docs/specs/mcp-app-ui-spec.md`](docs/specs/mcp-app-ui-spec.md)
-- [ ] Embedded live dashboard with gauges and real-time rolling watch waveforms
-- [ ] Bank 1 vs Bank 2 O2 overlay and STFT/EVAP correlation plots
-- [ ] Before/after repair diff viewer backed by SQLite sessions
+- [x] Embedded live dashboard with gauges and real-time rolling watch waveforms
+- [x] Bank 1 vs Bank 2 O2 overlay and STFT/EVAP correlation plots
+- [x] Before/after repair diff viewer backed by SQLite sessions
 
 ## v0.6 — Service Manuals & NHTSA Intelligence (Planned)
 *Spec:* [`docs/specs/service-manuals-and-nhtsa-spec.md`](docs/specs/service-manuals-and-nhtsa-spec.md) *(strictly read-only; independent of v0.3/v0.5)*

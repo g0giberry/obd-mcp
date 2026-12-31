@@ -40,8 +40,8 @@ _CAN_HEX_LINE_RE = re.compile(
     r"\b([0-9A-Fa-f]{3}|[0-9A-Fa-f]{8})\s+((?:[0-9A-Fa-f]{2}\s+)+[0-9A-Fa-f]{2})\b"
 )
 _ALLOW_MARKER = "pii-guard: allow"
-_EXCLUDED_PARTS = frozenset({".git", ".venv", "bin", "__pycache__", ".pytest_cache"})
-_EXCLUDED_FILENAMES = frozenset({"uv.lock"})
+_EXCLUDED_PARTS = frozenset({".git", ".venv", "bin", "__pycache__", ".pytest_cache", "node_modules"})
+_EXCLUDED_FILENAMES = frozenset({"uv.lock", "package-lock.json"})
 
 
 @dataclass(frozen=True)

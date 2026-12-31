@@ -7,7 +7,9 @@ import sys
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
+from mcp.types import CallToolResult, TextContent
 
+from .analytics import compare_sessions as compute_session_diff, downsample_samples
 from .bidirectional import BidirectionalEngine
 from .elm327 import OBDClient
 from .pii_guard import is_vin_masking_enabled, redact_vin_payload
@@ -17,6 +19,18 @@ from .transports import (
     discover_serial_ports,
     list_paired_bluetooth_adapters,
     load_saved_adapter_config,
+)
+from .ui_app import (
+    APP_ONLY_META,
+    DASHBOARD_APP_URI,
+    DASHBOARD_MIME_TYPE,
+    DASHBOARD_RESOURCE_META,
+    DASHBOARD_TOOL_META,
+    build_correlation_for_source,
+    build_dashboard_bootstrap,
+    build_live_poll_payload,
+    load_dashboard_html,
+    summarize_bootstrap_text,
 )
 
 # CRITICAL: Always log to stderr in a stdio MCP server so stdout stays pure JSON-RPC.
@@ -95,9 +109,14 @@ def obd_disconnect() -> dict[str, Any]:
 
 
 @mcp.tool()
-def obd_vehicle_summary(save_to_db: bool = True) -> dict[str, Any]:
-    """Run a full read-only vehicle scan: protocol, voltage, Mode 09 identity, I/M readiness, DTCs, and live sensors."""
+def obd_vehicle_summary(
+    save_to_db: bool = True,
+    include_mode06: bool = False,
+) -> dict[str, Any]:
+    """Run a full read-only vehicle scan: protocol, voltage, Mode 09 identity, I/M readiness, DTCs, live sensors, and optional Mode 06 results."""
     summary = _client.vehicle_summary()
+    if include_mode06:
+        summary["mode06"] = _client.read_mode06()
     if save_to_db:
         session_id = _store.save_snapshot(
             summary=summary,
@@ -278,9 +297,21 @@ def obd_stop_watch(save_final: bool = False, label: str | None = None) -> dict[s
 
 
 @mcp.tool()
-def obd_read_mode06() -> dict[str, Any]:
+def obd_read_mode06(
+    save_to_db: bool = True,
+    label: str | None = None,
+) -> dict[str, Any]:
     """Query Mode 06 on-board monitoring test results (catalyst, O2, EVAP, misfire counts) with limits and pass/fail status."""
-    return _finalize(_client.read_mode06())
+    result = _client.read_mode06()
+    if save_to_db:
+        session_id = _store.save_mode06(
+            mode06_result=result,
+            vin=_client.cached_vin,
+            transport=_client.transport_name,
+            label=label,
+        )
+        result["session_id"] = session_id
+    return _finalize(result)
 
 
 @mcp.tool()
@@ -651,6 +682,127 @@ def obd_routine_reset_adaptives(
 ) -> dict[str, Any]:
     """Guarded Service 31 learned adaptive/KAM reset routine (KOEO)."""
     return _finalize(_bidirectional.routine_reset_adaptives(confirm=confirm, dry_run=dry_run))
+
+
+# ---- v0.5 Interactive MCP App UI (strictly read-only) ----
+
+@mcp.resource(
+    DASHBOARD_APP_URI,
+    name="OBD-II Diagnostics Dashboard",
+    title="OBD-II Diagnostics Dashboard",
+    description="Interactive OBD-II live gauges, rolling watch waveforms, O2/EVAP correlation plots, and before/after repair diff viewer.",
+    mime_type=DASHBOARD_MIME_TYPE,
+    meta=DASHBOARD_RESOURCE_META,
+)
+def dashboard_app_resource() -> str:
+    return load_dashboard_html()
+
+
+@mcp.tool(
+    title="OBD-II Diagnostics Dashboard",
+    meta=DASHBOARD_TOOL_META,
+)
+def obd_open_dashboard(
+    view: str = "live",
+    session_id: int | None = None,
+    compare_session_id: int | None = None,
+    trace_session_id: int | None = None,
+) -> CallToolResult:
+    """Open the interactive OBD-II diagnostics MCP App dashboard (live gauges, correlation plots, and before/after repair diff)."""
+    raw_payload = build_dashboard_bootstrap(
+        client=_client,
+        store=_store,
+        view=view,
+        session_id=session_id,
+        compare_session_id=compare_session_id,
+        trace_session_id=trace_session_id,
+    )
+    payload = _finalize(raw_payload)
+    summary_text = summarize_bootstrap_text(payload)
+    return CallToolResult(
+        content=[TextContent(type="text", text=summary_text)],
+        structured_content=payload,
+    )
+
+
+@mcp.tool(structured_output=True)
+def obd_compare_sessions(
+    before_session_id: int,
+    after_session_id: int,
+) -> dict[str, Any]:
+    """Compare any two saved SQLite diagnostic sessions (snapshots, Mode 06 results, or traces) for before/after repair verification."""
+    before = _store.get_session(before_session_id)
+    if before is None:
+        return {"found": False, "error": f"Before session #{before_session_id} not found."}
+    after = _store.get_session(after_session_id)
+    if after is None:
+        return {"found": False, "error": f"After session #{after_session_id} not found."}
+    diff = compute_session_diff(before, after)
+    return _finalize({"found": True, **diff})
+
+
+@mcp.tool(meta=APP_ONLY_META, structured_output=True)
+def obd_ui_poll_live(
+    pids: list[str] | None = None,
+    poll_sensors: bool = False,
+    include_watch: bool = True,
+) -> dict[str, Any]:
+    """App-only read-only live status, core gauges, and rolling watch buffer poll."""
+    return _finalize(
+        build_live_poll_payload(
+            client=_client,
+            pids=pids,
+            poll_sensors=poll_sensors,
+            include_watch=include_watch,
+        )
+    )
+
+
+@mcp.tool(meta=APP_ONLY_META, structured_output=True)
+def obd_ui_get_correlation(
+    session_id: int | None = None,
+    preset: str = "auto",
+) -> dict[str, Any]:
+    """App-only read-only O2/catalyst and EVAP/fuel-trim correlation analytics for a trace session or live watch buffer."""
+    return _finalize(
+        build_correlation_for_source(
+            client=_client,
+            store=_store,
+            session_id=session_id,
+            preset=preset,
+        )
+    )
+
+
+@mcp.tool(meta=APP_ONLY_META, structured_output=True)
+def obd_ui_list_sessions(
+    limit: int = 50,
+    vin: str | None = None,
+    kind: str | None = None,
+) -> dict[str, Any]:
+    """App-only read-only SQLite session list with optional VIN and kind filters."""
+    return _finalize({
+        "db_path": str(_store.path),
+        "sessions": _store.list_sessions(limit=limit, vin=vin, kind=kind),
+    })
+
+
+@mcp.tool(meta=APP_ONLY_META, structured_output=True)
+def obd_ui_get_session(
+    session_id: int,
+    max_points: int = 1200,
+) -> dict[str, Any]:
+    """App-only read-only session fetch with extrema-preserving downsampling for traces."""
+    session = _store.get_session(session_id)
+    if session is None:
+        return {"found": False, "session_id": session_id}
+    if session.get("kind") == "trace" and session.get("samples"):
+        raw_samples = session["samples"]
+        down = downsample_samples(raw_samples, max_points=max_points)
+        session["total_samples"] = len(raw_samples)
+        session["downsampled"] = len(down) < len(raw_samples)
+        session["samples"] = down
+    return _finalize({"found": True, "session": session})
 
 
 def main() -> None:
